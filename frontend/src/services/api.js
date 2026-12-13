@@ -129,6 +129,25 @@ export const portalPublicApi = {
   solicitar: (data) => portalApi.post('/portal/solicitar', data),
 };
 
+export const authApi = {
+  eu: () => api.get('/auth/me'),
+};
+
+// Pedidos pelo link (lado da vendedora)
+export const linksApi = {
+  listar:    ()         => api.get('/links'),
+  criar:     (data)     => api.post('/links', data),
+  cancelar:  (id)       => api.delete(`/links/${id}`),
+  confirmar: (id, data) => api.post(`/links/${id}/confirmar`, data),
+  entregar:  (id)       => api.post(`/links/${id}/entregar`),
+};
+
+// Link do cliente (público, sem login)
+export const linkPublicoApi = {
+  abrir:  (token)       => portalApi.get(`/link/${token}`),
+  enviar: (token, data) => portalApi.post(`/link/${token}/enviar`, data),
+};
+
 export const lotesApi = {
   molhos:        ()                     => api.get('/lotes/molhos'),
   atualizarItem: (loteId, itemId, data) => api.put(`/lotes/${loteId}/itens/${itemId}`, data),

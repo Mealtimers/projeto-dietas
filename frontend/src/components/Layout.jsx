@@ -1,12 +1,18 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { clearSession, getUser } from '../auth';
-import { solicitacoesApi } from '../services/api';
+import { solicitacoesApi, authApi } from '../services/api';
 
 export default function Layout() {
   const navigate = useNavigate();
   const usuario = getUser();
   const [solicitacoesPendentes, setSolicitacoesPendentes] = useState(0);
+  const [admin, setAdmin] = useState(false);
+
+  // Pedidos pelo link aparece só para administrador por enquanto
+  useEffect(() => {
+    authApi.eu().then((res) => setAdmin(res.data?.role === 'admin')).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const fetchContagem = () => {
@@ -49,6 +55,11 @@ export default function Layout() {
           </NavLink>
 
           <div className="nav-section">Operações</div>
+          {admin && (
+            <NavLink to="/links" className={({ isActive }) => isActive ? 'active' : ''}>
+              <span className="nav-icon">↗</span>Pedidos pelo link
+            </NavLink>
+          )}
           <NavLink to="/pedidos" className={({ isActive }) => isActive ? 'active' : ''}>
             <span className="nav-icon">📋</span>Pedidos
           </NavLink>

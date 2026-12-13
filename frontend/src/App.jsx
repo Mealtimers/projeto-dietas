@@ -18,6 +18,8 @@ import ProducaoDetalhePage from './pages/ProducaoDetalhePage';
 import PortalPage from './pages/portal/PortalPage';
 import SolicitacoesPage from './pages/solicitacoes/SolicitacoesPage';
 import SolicitacaoDetalhePage from './pages/solicitacoes/SolicitacaoDetalhePage';
+import LinksPage from './pages/link/LinksPage';
+import MonteCardapioPage from './pages/link/MonteCardapioPage';
 
 // Guarda de rota — redireciona para /login se não autenticado
 function PrivateRoute({ children }) {
@@ -54,6 +56,7 @@ export default function App() {
             {/* Rotas públicas */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/portal" element={<PortalPage />} />
+            <Route path="/monte/:token" element={<MonteCardapioPage />} />
 
             {/* Rotas protegidas */}
             <Route
@@ -77,6 +80,7 @@ export default function App() {
               <Route path="aprovacoes" element={<AprovacoesPage />} />
               <Route path="producao" element={<ProducaoPage />} />
               <Route path="producao/:id" element={<ProducaoDetalhePage />} />
+              <Route path="links" element={<LinksPage />} />
               <Route path="solicitacoes" element={<SolicitacoesPage />} />
               <Route path="solicitacoes/:id" element={<SolicitacaoDetalhePage />} />
               <Route path="*" element={<Navigate to="/" />} />

@@ -81,6 +81,7 @@ const loginLimiter = rateLimit({
 app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/portal', portalRoutes);
+app.use('/api/link', require('./routes/linkPublico.routes')); // link do cliente (público, por código)
 
 // Rotas protegidas — exige token JWT
 app.use('/api', auth, routes);

@@ -91,6 +91,8 @@ model Cliente {
   crmLeadUrl   String?
   crmVia       String?      // documento | telefone | email
   crmCheckedAt DateTime?
+
+  links        LinkPedido[]
 }
 
 enum TipoRefeicao {
@@ -133,6 +135,7 @@ model PedidoDieta {
   versoes           CardapioVersao[]
   aprovacao         AprovacaoCliente?
   ordemProducao     OrdemProducao?
+  link              LinkPedido?
 
   @@index([clienteId])
   @@index([status])
@@ -271,4 +274,27 @@ model SolicitacaoOrcamento {
   status       StatusSolicitacao  @default(AGUARDANDO)
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
+}
+
+// ── Link em que o cliente monta o próprio cardápio ───────────────────────────
+// A vendedora cria o link para um cliente com a quantidade de pratos combinada.
+// O cliente escolhe prato a prato; ao enviar nasce um PedidoDieta com o cardápio
+// pronto (uma versão, um lote por combinação). Um link serve para um pedido.
+model LinkPedido {
+  id           String       @id @default(cuid())
+  token        String       @unique
+  clienteId    String
+  cliente      Cliente      @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  totalPratos  Int
+  tipoRefeicao TipoRefeicao @default(ALMOCO)
+  recado       String?      // frase da vendedora que aparece no topo do link
+  expiraEm     DateTime
+  criadoPor    String?
+  createdAt    DateTime     @default(now())
+  abertoEm     DateTime?    // primeira vez que o cliente abriu
+  enviadoEm    DateTime?    // quando o cliente enviou o pedido
+  pedidoId     String?      @unique
+  pedido       PedidoDieta? @relation(fields: [pedidoId], references: [id], onDelete: SetNull)
+
+  @@index([clienteId])
 }

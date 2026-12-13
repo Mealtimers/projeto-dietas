@@ -74,3 +74,16 @@ test('rota de administrador recusa operador', () => {
   auth.requireAdmin({ user: { role: 'admin' } }, res, () => { passou = true; });
   assert.equal(passou, true);
 });
+
+test('Pedidos pelo link está atrás da trava de administrador', () => {
+  process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://x:x@localhost:5432/x';
+  const rotas = require('../src/routes/index');
+  const camada = rotas.stack.find((c) => c.regexp.test('/links'));
+  assert.ok(camada, 'rota /links registrada');
+  // a primeira função da pilha de /links tem que ser o requireAdmin
+  const res = { codigo: null, status(c) { this.codigo = c; return this; }, json() { return this; } };
+  let passou = false;
+  camada.handle({ user: { role: 'operador' }, url: '/', method: 'GET' }, res, () => { passou = true; });
+  assert.equal(passou, false);
+  assert.equal(res.codigo, 403);
+});
