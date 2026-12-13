@@ -12,6 +12,10 @@ const {
   publishOrdemProducao,
 } = require('../lib/supabasePublisher');
 const { isConfigured } = require('../lib/supabaseClient');
+const { requireAdmin } = require('../middlewares/auth');
+
+// Tudo aqui é rotina de manutenção: só administrador.
+router.use(requireAdmin);
 
 router.post('/supabase-backfill', async (req, res, next) => {
   try {

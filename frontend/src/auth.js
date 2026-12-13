@@ -7,6 +7,12 @@ const USER_KEY  = 'mt_user';
   const ssoToken = params.get('sso_token');
   if (ssoToken) {
     localStorage.setItem(TOKEN_KEY, ssoToken);
+    // Nome de quem entrou pelo Painel (o passe traz o login em `user`)
+    try {
+      const corpo = JSON.parse(atob(ssoToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      const nome = corpo.usuario || corpo.user;
+      if (nome) localStorage.setItem(USER_KEY, nome);
+    } catch { /* passe ilegível: o servidor recusa na primeira chamada */ }
     window.history.replaceState({}, '', window.location.pathname);
   }
 })();

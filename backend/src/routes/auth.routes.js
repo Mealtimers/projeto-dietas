@@ -123,6 +123,8 @@ router.post('/change-password', auth, (req, res) => {
 
 // ── GET /api/auth/me — dados do usuário logado ──────────────────────
 router.get('/me', auth, (req, res) => {
+  // Quem entrou pelo Painel Geral sem cadastro local não tem registro aqui
+  if (req.user.sso) return res.json({ id: req.user.userId, nome: req.user.nome, login: req.user.usuario, role: req.user.role, sso: true });
   const user = store.findById(req.user.userId);
   if (!user) return res.status(404).json({ error: 'Usuário não encontrado.' });
   res.json(store.sanitize(user));

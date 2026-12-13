@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const crmVinculo = require('../services/crmVinculo.service');
 
 const listar = async (req, res, next) => {
   try {
@@ -47,6 +48,7 @@ const criar = async (req, res, next) => {
     const cliente = await prisma.cliente.create({
       data: { nome, email, telefone, observacoes },
     });
+    crmVinculo.vincularEmSegundoPlano(cliente.id);
     res.status(201).json(cliente);
   } catch (err) {
     next(err);
@@ -64,6 +66,7 @@ const atualizar = async (req, res, next) => {
       where: { id },
       data: { nome, email, telefone, observacoes },
     });
+    crmVinculo.vincularEmSegundoPlano(cliente.id);
     res.json(cliente);
   } catch (err) {
     next(err);
@@ -93,4 +96,23 @@ const deletarVarios = async (req, res, next) => {
   }
 };
 
-module.exports = { listar, buscarPorId, criar, atualizar, deletar, deletarVarios };
+// POST /api/clientes/:id/crm — procura (de novo) a ficha desta pessoa no CRM
+const vincularCrm = async (req, res, next) => {
+  try {
+    const r = await crmVinculo.vincularCliente(req.params.id);
+    if (r.motivo === 'nao_configurado') return res.status(503).json({ error: 'Ligação com o CRM não configurada.' });
+    if (r.motivo === 'cliente_nao_encontrado') return res.status(404).json({ error: 'Cliente não encontrado.' });
+    res.json(r);
+  } catch (err) {
+    console.error('[crm-vinculo]', err.message);
+    res.status(502).json({ error: `Não consegui falar com o CRM: ${err.message}` });
+  }
+};
+
+// POST /api/clientes/crm/vincular-todos — passa por toda a carteira (só admin)
+const vincularCrmTodos = async (req, res, next) => {
+  try { res.json(await crmVinculo.vincularTodos()); }
+  catch (err) { next(err); }
+};
+
+module.exports = { listar, buscarPorId, criar, atualizar, deletar, deletarVarios, vincularCrm, vincularCrmTodos };

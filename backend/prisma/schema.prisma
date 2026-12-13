@@ -50,6 +50,12 @@ model PreparoAlimento {
   mealcontrolIsRepresentative Boolean @default(false)
   mealcontrolLinkedAt       DateTime?
 
+  // Espelho da ficha do MealControl, atualizado pela sincronização (não editar à mão).
+  mcCategoria   String?    // categoria da receita lá (PROTEÍNAS, CARBOIDRATOS, LEGUMES, Molhos)
+  mcCustoKg     Float?     // custo do kg pronto pela ficha (R$)
+  mcFichaOk     Boolean    @default(false) // a receita ainda existe lá e tem itens
+  mcSyncAt      DateTime?
+
   itensLote       ItemLote[]
   itensPermitidos PedidoItemPermitido[]
 
@@ -79,6 +85,12 @@ model Cliente {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   pedidos     PedidoDieta[]
+
+  // Ficha correspondente no CRM (casada por documento, telefone ou e-mail; nunca só por nome)
+  crmLeadId    String?
+  crmLeadUrl   String?
+  crmVia       String?      // documento | telefone | email
+  crmCheckedAt DateTime?
 }
 
 enum TipoRefeicao {

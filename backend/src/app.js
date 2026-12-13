@@ -100,6 +100,8 @@ app.get('*', (req, res) => {
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
+  // Espelha o catálogo do MealControl (custo e situação da ficha) na subida e a cada 6 h
+  require('./services/mealcontrolSync.service').agendar();
 });
 
 module.exports = app;

@@ -3,6 +3,7 @@
 const express = require('express');
 const router  = express.Router();
 const mc      = require('../lib/mealcontrolClient');
+const sync    = require('../services/mealcontrolSync.service');
 
 // GET /api/mealcontrol/recipes
 router.get('/recipes', async (req, res, next) => {
@@ -17,6 +18,18 @@ router.post('/refresh', async (req, res, next) => {
     res.json({ ok: true, ...data, refreshedAt: new Date().toISOString() });
   } catch (err) { next(err); }
 });
+
+// POST /api/mealcontrol/sincronizar — atualiza custo, nome e situação da ficha em cada preparo vinculado
+router.post('/sincronizar', async (req, res, next) => {
+  try { res.json(await sync.sincronizar()); }
+  catch (err) {
+    console.error('[mealcontrol-sync] manual falhou:', err.message);
+    res.status(502).json({ ok: false, error: `Não consegui sincronizar com o MealControl: ${err.message}` });
+  }
+});
+
+// GET /api/mealcontrol/sincronizacao — último relatório (null se ainda não rodou desde a subida)
+router.get('/sincronizacao', (req, res) => res.json({ ultimo: sync.ultimoRelatorio() }));
 
 // GET /api/mealcontrol/health
 router.get('/health', async (req, res) => {
