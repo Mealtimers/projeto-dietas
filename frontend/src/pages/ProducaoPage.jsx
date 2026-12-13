@@ -40,21 +40,27 @@ export default function ProducaoPage() {
   };
 
   // Ação atômica "Enviar para produção" — 1 clique faz TUDO:
-  // 1) Envia planning ao Meal Control (só se todos preparos vinculados)
+  // 1) Marca a ordem como pronta no Meal Control (só se todos preparos vinculados)
   // 2) Se sucesso, muda status pra EM_ANDAMENTO
   // 3) Se falhar (preparo sem vínculo), NÃO muda nada e mostra lista dos faltantes
+  // Não cria mais planning automático no MC — a ordem só vira planning quando
+  // alguém puxa ela manualmente na aba Dietas Personalizadas de lá.
   const handleEnviarProducao = async (o) => {
     const cli = o.pedido?.cliente?.nome || 'este pedido';
-    if (!window.confirm(`Enviar produção de ${cli} para o Meal Control?\n\nIsso cria o planning no MC (Dietas personalizadas) e marca esta ordem como "Em Produção".`)) return;
+    if (!window.confirm(`Enviar produção de ${cli} para o Meal Control?\n\nIsso disponibiliza a produção na aba Dietas Personalizadas do Meal Control, pronta pra puxar pro planejamento do dia, e marca esta ordem como "Em Produção".`)) return;
     setAtualizando((prev) => ({ ...prev, [o.id]: true }));
     setError(null); setSuccess(null);
     try {
-      const mcRes = await pedidosApi.enviarMealcontrol(o.pedidoId);
-      // muda status só se envio ao MC deu certo
+      const envio = await pedidosApi.enviarMealcontrol(o.pedidoId);
+      // muda status só se o envio deu certo
       await ordensApi.atualizarStatus(o.id, { status: 'EM_ANDAMENTO', dataPrevisao: dataPrevisao[o.id] || undefined });
-      const planId = mcRes.data?.planningId;
-      setSuccess(`✓ Enviado ao Meal Control (planning #${planId}) e marcado Em Produção.`);
-      setTimeout(() => setSuccess(null), 5000);
+      // Preparo sem ficha não trava: segue pelo peso pronto e a tela avisa quais são
+      const semFicha = envio.data?.semFicha || [];
+      const aviso = semFicha.length
+        ? ` ${semFicha.length} preparo(s) sem ficha seguem pelo peso pronto: ${semFicha.map((p) => p.preparo).join(', ')}.`
+        : '';
+      setSuccess(`✓ Disponível no Meal Control (aba Dietas Personalizadas) e marcado Em Produção.${aviso}`);
+      setTimeout(() => setSuccess(null), semFicha.length ? 12000 : 5000);
       await loadOrdens();
     } catch (err) {
       const data = err.response?.data;
@@ -150,21 +156,21 @@ export default function ProducaoPage() {
                                 className="btn btn-sm btn-primary"
                                 onClick={() => handleEnviarProducao(o)}
                                 disabled={atualizando[o.id]}
-                                title="Cria planning no Meal Control (Dietas personalizadas) e marca em produção"
+                                title="Disponibiliza a produção na aba Dietas Personalizadas do Meal Control e marca em produção"
                               >
                                 {atualizando[o.id] ? 'Enviando…' : '🏭 Enviar para produção'}
                               </button>
                             )}
-                            {o.status === 'EM_ANDAMENTO' && o.pedido?.mealcontrolPlanningId && (
+                            {o.status === 'EM_ANDAMENTO' && (o.pedido?.mealcontrolPlanningId || o.pedido?.mealcontrolPlanningAt) && (
                               <span
-                                title={`Enviado ao Meal Control · planning #${o.pedido.mealcontrolPlanningId}`}
+                                title="Disponível na aba Dietas Personalizadas do Meal Control"
                                 style={{
                                   fontSize: '0.72rem', fontWeight: 600, color: '#166534',
                                   background: '#dcfce7', border: '1px solid #16a34a',
                                   borderRadius: 10, padding: '2px 8px',
                                 }}
                               >
-                                ✓ MC #{o.pedido.mealcontrolPlanningId}
+                                ✓ Disponível no Meal Control
                               </span>
                             )}
                             {o.status === 'EM_ANDAMENTO' && (

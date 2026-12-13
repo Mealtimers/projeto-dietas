@@ -391,8 +391,14 @@ const atualizarValor = async (req, res, next) => {
 };
 
 // POST /api/pedidos/:id/enviar-mealcontrol
-// Cria um planning no Meal Control com base nos itens consolidados da ordem de produção.
-// Idempotente: se pedido já tem mealcontrolPlanningId, retorna o existente sem duplicar.
+// Marca a ordem como pronta para o Meal Control. NÃO cria mais planning lá
+// automaticamente (isso poluía a lista de planejamentos com uma entrada solta
+// por pedido) — a ordem passa a aparecer na aba "Dietas Personalizadas" do
+// Meal Control, e só vira de fato um planning quando alguém puxa ela
+// manualmente por lá ("Juntar na produção").
+// Idempotente: se o pedido já foi marcado, retorna o estado existente sem
+// reprocessar. mealcontrolPlanningId é campo legado (pedidos enviados antes
+// dessa mudança, quando o envio ainda criava o planning direto).
 const enviarMealcontrol = async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -405,11 +411,10 @@ const enviarMealcontrol = async (req, res, next) => {
     });
     if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado.' });
 
-    if (pedido.mealcontrolPlanningId) {
+    if (pedido.mealcontrolPlanningId || pedido.mealcontrolPlanningAt) {
       return res.json({
         ok: true, alreadySent: true,
-        planningId: pedido.mealcontrolPlanningId,
-        planningUrl: `${mc.baseUrl()}/#/plannings/${pedido.mealcontrolPlanningId}`,
+        mealControlUrl: `${mc.baseUrl()}/#/producao`,
         sentAt: pedido.mealcontrolPlanningAt,
       });
     }
@@ -451,51 +456,28 @@ const enviarMealcontrol = async (req, res, next) => {
       }
     }
 
-    if (semVinculo.length > 0) {
-      return res.status(400).json({
-        error: 'Alguns preparos não estão vinculados a receitas do Meal Control.',
-        semVinculo,
-        totalItens: consolidado.length,
-        vinculados: paraEnviar.length,
-        naoVinculados: semVinculo.length,
-      });
-    }
+    // Preparo sem ficha NÃO trava mais o envio (combinado em 12/08/2026): ele
+    // segue para a fábrica pelo peso pronto e aparece marcado "sem vínculo" na
+    // aba Dietas Personalizadas. A lista volta na resposta para a tela avisar.
+    const semFicha = semVinculo.map((s) => ({
+      ...s,
+      totalGramas: porPreparo.get(s.preparoId)?.totalGramas || 0,
+    }));
 
-    // 1. Cria planning no MC
-    const dataStr = new Date().toISOString().slice(0, 10);
-    const shortId = pedido.id.slice(-6);
-    const planningName = `Dietas · ${pedido.cliente.nome} · ${dataStr} · #${shortId}`;
-    const planning = await mc.post('/api/plannings', { name: planningName });
-    if (!planning?.id) throw new Error('Meal Control não retornou id do planning criado.');
-
-    // 2. Cria planning_items (um por receita)
-    const itensCriados = [];
-    for (const item of paraEnviar) {
-      const pi = await mc.post('/api/planning_items', {
-        planning_id: planning.id,
-        type:        'recipe',
-        item_id:     item.recipeId,
-        qty:         item.totalPratos,
-        unit:        'un',
-      });
-      itensCriados.push({ recipeId: item.recipeId, recipeName: item.recipeName, qty: item.totalPratos, planningItemId: pi?.id });
-    }
-
-    // 3. Persiste idempotência no pedido
+    // Só marca como pronto — quem cria o planning é o Meal Control, quando
+    // alguém puxar essa ordem manualmente na aba Dietas Personalizadas.
     await prisma.pedidoDieta.update({
       where: { id },
-      data: { mealcontrolPlanningId: planning.id, mealcontrolPlanningAt: new Date() },
+      data: { mealcontrolPlanningAt: new Date() },
     });
 
     res.status(201).json({
       ok: true, alreadySent: false,
-      planningId:  planning.id,
-      planningUrl: `${mc.baseUrl()}/#/plannings/${planning.id}`,
-      itensEnviados: itensCriados,
+      mealControlUrl: `${mc.baseUrl()}/#/producao`,
+      itensProntos: paraEnviar.map((item) => ({ recipeId: item.recipeId, recipeName: item.recipeName, qty: item.totalPratos })),
+      semFicha,
     });
   } catch (err) {
-    if (err.code === 'MC_NOT_CONFIGURED')
-      return res.status(503).json({ error: 'Integração com Meal Control não configurada (env vars faltando).' });
     next(err);
   }
 };

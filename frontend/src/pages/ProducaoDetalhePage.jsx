@@ -63,16 +63,16 @@ export default function ProducaoDetalhePage() {
         <h1>Somatório — {cliente}</h1>
         <div className="btn-group">
           <StatusBadge status={ordem.status} />
-          {pedido.mealcontrolPlanningId && (
+          {(pedido.mealcontrolPlanningId || pedido.mealcontrolPlanningAt) && (
             <span
-              title={`Enviado ao Meal Control em ${pedido.mealcontrolPlanningAt ? new Date(pedido.mealcontrolPlanningAt).toLocaleString('pt-BR') : ''}`}
+              title={`Disponível na aba Dietas Personalizadas do Meal Control desde ${pedido.mealcontrolPlanningAt ? new Date(pedido.mealcontrolPlanningAt).toLocaleString('pt-BR') : ''}`}
               style={{
                 fontSize: '0.8rem', fontWeight: 600, color: '#166534',
                 background: '#dcfce7', border: '1px solid #16a34a',
                 borderRadius: 10, padding: '4px 12px',
               }}
             >
-              ✓ MC #{pedido.mealcontrolPlanningId}
+              ✓ Disponível no Meal Control
             </span>
           )}
           <Link to="/producao" className="btn btn-outline">← Voltar</Link>
