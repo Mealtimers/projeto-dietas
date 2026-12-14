@@ -57,7 +57,7 @@ function montarPlano({ receitas, categorias, itensFicha, custos, preparos }) {
     const rid = Number(p.mealcontrolRecipeId);
     const rec = recById.get(rid);
     if (!rec) {
-      fichaSumiu.push({ id: p.id, nome: p.nome, recipeId: rid, recipeName: p.mealcontrolRecipeName });
+      if (p.ativo) fichaSumiu.push({ id: p.id, nome: p.nome, recipeId: rid, recipeName: p.mealcontrolRecipeName });
       atualizacoes.push({ id: p.id, data: { mcFichaOk: false, mcCustoKg: null } });
       continue;
     }

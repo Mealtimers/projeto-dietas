@@ -16,7 +16,7 @@ const responder = (fn) => async (req, res, next) => {
   catch (err) { if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message }); next(err); }
 };
 
-router.get('/:token', responder(async (req, res) => res.json(await links.abrir(req.params.token))));
+router.get('/:token', responder(async (req, res) => res.json(await links.abrir(req.params.token, { equipe: req.query.equipe === '1' }))));
 router.post('/:token/enviar', responder(async (req, res) => res.status(201).json(await links.enviar(req.params.token, req.body || {}))));
 
 module.exports = router;

@@ -20,6 +20,14 @@ import SolicitacoesPage from './pages/solicitacoes/SolicitacoesPage';
 import SolicitacaoDetalhePage from './pages/solicitacoes/SolicitacaoDetalhePage';
 import LinksPage from './pages/link/LinksPage';
 import MonteCardapioPage from './pages/link/MonteCardapioPage';
+import { usePerfil } from './perfil';
+
+// Tela inicial: administrador cai direto em Pedidos (tela única); os demais seguem no Dashboard antigo.
+function Inicio() {
+  const { admin, carregado } = usePerfil();
+  if (!carregado) return null;
+  return admin ? <LinksPage /> : <Dashboard />;
+}
 
 // Guarda de rota — redireciona para /login se não autenticado
 function PrivateRoute({ children }) {
@@ -67,7 +75,8 @@ export default function App() {
                 </PrivateRoute>
               }
             >
-              <Route index element={<Dashboard />} />
+              <Route index element={<Inicio />} />
+              <Route path="painel-antigo" element={<Dashboard />} />
               <Route path="clientes" element={<ClientesPage />} />
               <Route path="clientes/novo" element={<ClienteFormPage />} />
               <Route path="clientes/:id" element={<ClienteDetalhePage />} />

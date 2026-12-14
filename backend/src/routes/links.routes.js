@@ -22,6 +22,10 @@ router.post('/', responder(async (req, res) => {
   res.status(201).json(link);
 }));
 
+// Passos 3 e 4 pelo código do pedido: servem para pedido de link e para pedido das telas antigas.
+router.post('/pedido/:pedidoId/confirmar', responder(async (req, res) => res.json(await links.confirmarPedido(req.params.pedidoId, req.body || {}))));
+router.post('/pedido/:pedidoId/entregar',  responder(async (req, res) => res.json(await links.entregarPedido(req.params.pedidoId))));
+
 router.delete('/:id', responder(async (req, res) => { await links.cancelar(req.params.id); res.status(204).send(); }));
 router.post('/:id/confirmar', responder(async (req, res) => res.json(await links.confirmar(req.params.id, req.body || {}))));
 router.post('/:id/entregar',  responder(async (req, res) => res.json(await links.entregar(req.params.id))));

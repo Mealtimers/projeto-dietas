@@ -23,7 +23,12 @@ const GRUPOS = [
   { chave: 'carboidrato', grupoDb: 'Carboidrato', item: 'Carboidrato', titulo: 'Carboidrato', obrigatorio: false, gramagens: [80, 100, 120, 150], padrao: 100 },
   { chave: 'leguminosa', grupoDb: 'Leguminosa',  item: 'Leguminosa',  titulo: 'Feijão e grãos', obrigatorio: false, gramagens: [60, 80, 100],    padrao: 80 },
   { chave: 'legume',     grupoDb: 'Legume',      item: 'Legumes',     titulo: 'Legume',      obrigatorio: false, gramagens: [60, 80, 100],       padrao: 80 },
+  // Molho não tem gramagem escolhida pelo cliente: entra com 0, como já acontece nos pedidos internos.
+  { chave: 'molho',      grupoDb: 'Molho',       item: 'Molho',       titulo: 'Molho',       obrigatorio: false, gramagens: [0],                 padrao: 0 },
 ];
+// Grupos que entram na sugestão automática (o prato típico da casa: proteína, carboidrato, feijão e legume).
+const GRUPOS_DA_SUGESTAO = ['proteina', 'carboidrato', 'leguminosa', 'legume'];
+const MAX_SUGESTAO_POR_GRUPO = 8;
 const MIN_PRATOS = 5;
 const MAX_PRATOS = 200;
 const VALIDADE_PADRAO_DIAS = 7;
@@ -58,6 +63,36 @@ function montarCatalogo(preparos) {
       .sort((a, b) => (a.nome === 'Outros') - (b.nome === 'Outros') || a.nome.localeCompare(b.nome, 'pt-BR'));
     return { chave: g.chave, titulo: g.titulo, obrigatorio: g.obrigatorio, gramagens: g.gramagens, padrao: g.padrao, familias: lista };
   }).filter((g) => g.familias.length > 0);
+}
+
+/**
+ * Função pura: ordem em que cada grupo é sugerido, a partir do que mais saiu nos
+ * pedidos anteriores. Só entra quem tem ao menos 10% das saídas do campeão do
+ * grupo (item raro não vira sugestão) e as famílias se alternam, para não vir
+ * frango quatro vezes seguidas. Sem histórico, sugere as primeiras opções.
+ *   usos: Map(preparoId -> quantas vezes já entrou num lote)
+ */
+function ordemDaSugestao(cat, usos) {
+  const saida = {};
+  for (const g of cat) {
+    if (!GRUPOS_DA_SUGESTAO.includes(g.chave)) continue;
+    const todas = g.familias.flatMap((f) => f.opcoes.map((o) => ({ id: o.id, nome: o.nome, familia: f.nome, n: usos.get(o.id) || 0 })));
+    const topo = Math.max(0, ...todas.map((o) => o.n));
+    let cand = topo > 0 ? todas.filter((o) => o.n >= topo * 0.1) : todas.slice(0, 3);
+    cand.sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'));
+    // alterna as famílias mantendo a ordem de saída dentro de cada uma
+    const filas = new Map();
+    for (const o of cand) { if (!filas.has(o.familia)) filas.set(o.familia, []); filas.get(o.familia).push(o); }
+    const ordem = [];
+    while (ordem.length < cand.length) for (const fila of filas.values()) { const o = fila.shift(); if (o) ordem.push(o); }
+    saida[g.chave] = ordem.slice(0, MAX_SUGESTAO_POR_GRUPO).map((o) => o.id);
+  }
+  return saida;
+}
+
+async function sugestao(cat) {
+  const linhas = await prisma.itemLote.groupBy({ by: ['preparoId'], _count: { preparoId: true } });
+  return ordemDaSugestao(cat, new Map(linhas.map((l) => [l.preparoId, l._count.preparoId])));
 }
 
 /**
@@ -106,11 +141,28 @@ function validarPratos(pratos, cat, totalPratos) {
 }
 
 // ── Lado da vendedora ────────────────────────────────────────────────────────
-async function criar({ clienteId, totalPratos, tipoRefeicao, validadeDias, recado, criadoPor }) {
+/** Função pura: confere os dados do cliente novo digitado na tela de pedidos. */
+function validarClienteNovo(c) {
+  const nome = String(c?.nome || '').trim().replace(/\s+/g, ' ');
+  const telefone = String(c?.telefone || '').replace(/\D/g, '');
+  const email = String(c?.email || '').trim().toLowerCase();
+  if (nome.length < 3) throw erro(400, 'Digite o nome do cliente.');
+  if (telefone.length < 10 || telefone.length > 13) throw erro(400, 'Digite o WhatsApp com DDD.');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw erro(400, 'Digite um e-mail válido.');
+  return { nome: nome.slice(0, 120), telefone, email: email.slice(0, 160) };
+}
+
+async function criar({ clienteId, novoCliente, totalPratos, tipoRefeicao, validadeDias, recado, criadoPor }) {
   const total = Number(totalPratos);
-  if (!clienteId) throw erro(400, 'Escolha o cliente.');
+  if (!clienteId && !novoCliente) throw erro(400, 'Escolha o cliente.');
   if (!Number.isInteger(total) || total < MIN_PRATOS || total > MAX_PRATOS)
     throw erro(400, `A quantidade de pratos precisa ficar entre ${MIN_PRATOS} e ${MAX_PRATOS}.`);
+  if (!clienteId) {
+    const dados = validarClienteNovo(novoCliente);
+    const jaExiste = await prisma.cliente.findUnique({ where: { email: dados.email }, select: { id: true, nome: true } });
+    if (jaExiste) throw erro(409, `Já existe cliente com este e-mail: ${jaExiste.nome}. Escolha na lista.`);
+    clienteId = (await prisma.cliente.create({ data: dados, select: { id: true } })).id;
+  }
   const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { id: true } });
   if (!cliente) throw erro(404, 'Cliente não encontrado.');
   const dias = Math.min(Math.max(Number(validadeDias) || VALIDADE_PADRAO_DIAS, 1), 30);
@@ -142,62 +194,100 @@ function etapaDe(link, agora = new Date()) {
 
 /** Função pura: custo pela ficha do que o cliente montou (null se faltar custo de algum item). */
 function custoPelaFicha(lotes) {
-  let total = 0, faltando = 0;
+  let total = 0, faltando = 0, semPeso = 0;
   for (const lote of lotes || []) {
     for (const item of lote.itens || []) {
+      // item sem gramagem (molho) não tem como entrar na conta: fica avisado na tela
+      if (!(item.gramagem > 0)) { semPeso++; continue; }
       const kg = item.preparo?.mcCustoKg;
-      if (kg == null) { if (item.gramagem > 0) faltando++; continue; }
+      if (kg == null) { faltando++; continue; }
       total += lote.quantidade * (item.gramagem / 1000) * kg;
     }
   }
-  return { total: Math.round(total * 100) / 100, itensSemCusto: faltando };
+  return { total: Math.round(total * 100) / 100, itensSemCusto: faltando, itensSemPeso: semPeso };
 }
 
-async function listar() {
-  const links = await prisma.linkPedido.findMany({
-    orderBy: { createdAt: 'desc' },
-    take: 200,
-    include: {
-      cliente: { select: { id: true, nome: true, telefone: true, crmLeadUrl: true } },
-      pedido: {
+/** Função pura: passo de um pedido criado pelas telas antigas (sem link). */
+function etapaDoPedido(status) {
+  if (status === 'CONCLUIDO') return 'entregue';
+  if (status === 'EM_PRODUCAO') return 'em_producao';
+  if (status === 'CANCELADO') return 'cancelado';
+  if (status === 'PENDENTE' || status === 'REPROVADO') return 'montando';
+  return 'recebido'; // GERADO, AGUARDANDO_APROVACAO, APROVADO: cardápio pronto, falta confirmar
+}
+
+const ORDEM_GRUPOS = ['Proteína', 'Carboidrato', 'Leguminosa', 'Legumes', 'Legume', 'Molho'];
+const PEDIDO_DA_LISTA = {
+  id: true, status: true, valorTotal: true, observacoes: true, totalPratos: true, tipoRefeicao: true, createdAt: true, updatedAt: true,
+  ordemProducao: { select: { id: true } },
+  versoes: {
+    where: { ativo: true },
+    orderBy: { numero: 'desc' },
+    take: 1,
+    select: {
+      lotes: {
+        orderBy: { quantidade: 'desc' },
         select: {
-          id: true, status: true, valorTotal: true, observacoes: true,
-          versoes: {
-            where: { ativo: true },
-            select: {
-              lotes: {
-                orderBy: { quantidade: 'desc' },
-                select: {
-                  quantidade: true,
-                  itens: { select: { gramagem: true, grupoNome: true, preparo: { select: { nome: true, mcCustoKg: true } } } },
-                },
-              },
-            },
-          },
+          quantidade: true,
+          itens: { select: { gramagem: true, grupoNome: true, preparo: { select: { nome: true, mcCustoKg: true } } } },
         },
       },
     },
-  });
-  const ORDEM = ['Proteína', 'Carboidrato', 'Leguminosa', 'Legumes', 'Molho'];
-  return links.map((l) => {
-    const lotes = l.pedido?.versoes?.[0]?.lotes || [];
-    return {
-      id: l.id, token: l.token, totalPratos: l.totalPratos, tipoRefeicao: l.tipoRefeicao, recado: l.recado,
-      expiraEm: l.expiraEm, createdAt: l.createdAt, abertoEm: l.abertoEm, enviadoEm: l.enviadoEm, criadoPor: l.criadoPor,
-      cliente: l.cliente,
-      etapa: etapaDe(l),
-      pedido: l.pedido ? {
-        id: l.pedido.id, status: l.pedido.status, valorTotal: l.pedido.valorTotal, observacoes: l.pedido.observacoes,
-        custoFicha: custoPelaFicha(lotes),
-        pratos: lotes.map((lote) => ({
-          quantidade: lote.quantidade,
-          itens: [...lote.itens]
-            .sort((a, b) => ORDEM.indexOf(a.grupoNome) - ORDEM.indexOf(b.grupoNome))
-            .map((i) => ({ grupo: i.grupoNome, nome: i.preparo.nome, gramagem: i.gramagem })),
-        })),
-      } : null,
-    };
-  });
+  },
+};
+const CLIENTE_DA_LISTA = { id: true, nome: true, telefone: true, crmLeadUrl: true };
+
+function resumoDoPedido(pedido) {
+  if (!pedido) return null;
+  const lotes = pedido.versoes?.[0]?.lotes || [];
+  return {
+    id: pedido.id, status: pedido.status, valorTotal: pedido.valorTotal, observacoes: pedido.observacoes,
+    ordemId: pedido.ordemProducao?.id || null,
+    custoFicha: custoPelaFicha(lotes),
+    pratos: lotes.map((lote) => ({
+      quantidade: lote.quantidade,
+      itens: [...lote.itens]
+        .sort((a, b) => ORDEM_GRUPOS.indexOf(a.grupoNome) - ORDEM_GRUPOS.indexOf(b.grupoNome))
+        .map((i) => ({ grupo: i.grupoNome, nome: i.preparo.nome, gramagem: i.gramagem })),
+    })),
+  };
+}
+
+/**
+ * Uma lista só, com todos os pedidos: os que nasceram de um link e os criados
+ * pelas telas antigas. Cada linha diz em que passo está e o que falta fazer.
+ */
+async function listar() {
+  const [links, avulsos] = await Promise.all([
+    prisma.linkPedido.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: { cliente: { select: CLIENTE_DA_LISTA }, pedido: { select: PEDIDO_DA_LISTA } },
+    }),
+    prisma.pedidoDieta.findMany({
+      where: { link: null, status: { not: 'CANCELADO' } },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: { ...PEDIDO_DA_LISTA, cliente: { select: CLIENTE_DA_LISTA } },
+    }),
+  ]);
+  const doLink = links.map((l) => ({
+    id: l.id, linkId: l.id, origem: 'link', token: l.token,
+    totalPratos: l.totalPratos, tipoRefeicao: l.tipoRefeicao, recado: l.recado,
+    expiraEm: l.expiraEm, createdAt: l.createdAt, abertoEm: l.abertoEm, enviadoEm: l.enviadoEm, criadoPor: l.criadoPor,
+    cliente: l.cliente,
+    etapa: etapaDe(l),
+    pedido: resumoDoPedido(l.pedido),
+  }));
+  const semLink = avulsos.map((p) => ({
+    id: `p:${p.id}`, linkId: null, origem: 'interno', token: null,
+    totalPratos: p.totalPratos, tipoRefeicao: p.tipoRefeicao, recado: null,
+    expiraEm: null, createdAt: p.createdAt, abertoEm: null, enviadoEm: null, criadoPor: null,
+    cliente: p.cliente,
+    etapa: etapaDoPedido(p.status),
+    pedido: resumoDoPedido(p),
+  }));
+  return [...doLink, ...semLink].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 
 async function cancelar(id) {
@@ -210,24 +300,26 @@ async function cancelar(id) {
 /**
  * Passo 3: a vendedora confirma e põe o valor. Aprova, monta o somatório da
  * produção e deixa a ordem disponível na aba Dietas personalizadas do MealControl.
+ * Vale para pedido que veio de link e para pedido das telas antigas.
  * Pode ser repetido sem duplicar nada.
  */
-async function confirmar(id, { valorTotal }) {
+async function confirmarPedido(pedidoId, { valorTotal }) {
   const valor = Number(String(valorTotal ?? '').replace(',', '.'));
   if (!Number.isFinite(valor) || valor <= 0) throw erro(400, 'Informe o valor combinado com o cliente.');
   if (valor > 100000) throw erro(400, 'Valor fora do esperado. Confira o número digitado.');
 
-  const link = await prisma.linkPedido.findUnique({ where: { id }, include: { pedido: { include: { ordemProducao: true } } } });
-  if (!link) throw erro(404, 'Link não encontrado.');
-  if (!link.pedido) throw erro(400, 'O cliente ainda não enviou o pedido.');
-  const pedido = link.pedido;
+  const pedido = await prisma.pedidoDieta.findUnique({ where: { id: String(pedidoId || '') }, include: { ordemProducao: true, link: { select: { id: true } } } });
+  if (!pedido) throw erro(404, 'Pedido não encontrado.');
   if (['CANCELADO', 'REPROVADO', 'CONCLUIDO'].includes(pedido.status)) throw erro(400, 'Este pedido já foi encerrado.');
+  const temCardapio = await prisma.loteCardapio.count({ where: { versao: { pedidoId: pedido.id, ativo: true } } });
+  if (!temCardapio) throw erro(400, 'Este pedido ainda não tem cardápio montado.');
 
   if (['GERADO', 'AGUARDANDO_APROVACAO', 'PENDENTE'].includes(pedido.status)) {
+    const origem = pedido.link ? 'Cardápio montado pelo cliente no link.' : 'Confirmado pela equipe na tela de pedidos.';
     await prisma.$transaction([
       prisma.aprovacaoCliente.upsert({
         where: { pedidoId: pedido.id },
-        create: { pedidoId: pedido.id, status: 'APROVADO', dataAprovacao: new Date(), observacoes: 'Cardápio montado pelo cliente no link.' },
+        create: { pedidoId: pedido.id, status: 'APROVADO', dataAprovacao: new Date(), observacoes: origem },
         update: { status: 'APROVADO', dataAprovacao: new Date() },
       }),
       prisma.pedidoDieta.update({ where: { id: pedido.id }, data: { status: 'APROVADO', valorTotal: valor } }),
@@ -252,21 +344,31 @@ async function confirmar(id, { valorTotal }) {
 }
 
 /** Passo 4: entregue. Fecha a ordem e o pedido. */
-async function entregar(id) {
-  const link = await prisma.linkPedido.findUnique({ where: { id }, include: { pedido: { include: { ordemProducao: true } } } });
-  if (!link?.pedido) throw erro(404, 'Pedido não encontrado.');
-  if (link.pedido.status !== 'EM_PRODUCAO') throw erro(400, 'Só dá para marcar como entregue um pedido que está em produção.');
+async function entregarPedido(pedidoId) {
+  const pedido = await prisma.pedidoDieta.findUnique({ where: { id: String(pedidoId || '') }, include: { ordemProducao: true } });
+  if (!pedido) throw erro(404, 'Pedido não encontrado.');
+  if (pedido.status !== 'EM_PRODUCAO') throw erro(400, 'Só dá para marcar como entregue um pedido que está em produção.');
   await prisma.$transaction([
-    ...(link.pedido.ordemProducao ? [prisma.ordemProducao.update({ where: { pedidoId: link.pedido.id }, data: { status: 'CONCLUIDA' } })] : []),
-    prisma.pedidoDieta.update({ where: { id: link.pedido.id }, data: { status: 'CONCLUIDO' } }),
+    ...(pedido.ordemProducao ? [prisma.ordemProducao.update({ where: { pedidoId: pedido.id }, data: { status: 'CONCLUIDA' } })] : []),
+    prisma.pedidoDieta.update({ where: { id: pedido.id }, data: { status: 'CONCLUIDO' } }),
   ]);
   return { ok: true };
 }
 
+// Os mesmos dois passos, chamados pelo código do link (mantidos para a tela que já está no ar).
+async function pedidoDoLink(id) {
+  const link = await prisma.linkPedido.findUnique({ where: { id }, select: { pedidoId: true } });
+  if (!link) throw erro(404, 'Link não encontrado.');
+  if (!link.pedidoId) throw erro(400, 'O cliente ainda não enviou o pedido.');
+  return link.pedidoId;
+}
+const confirmar = async (id, dados) => confirmarPedido(await pedidoDoLink(id), dados);
+const entregar  = async (id) => entregarPedido(await pedidoDoLink(id));
+
 // ── Lado do cliente (público) ────────────────────────────────────────────────
 const primeiroNome = (nome) => String(nome || '').trim().split(/\s+/)[0] || '';
 
-async function abrir(token) {
+async function abrir(token, { equipe = false } = {}) {
   const link = await prisma.linkPedido.findUnique({
     where: { token: String(token || '') },
     include: { cliente: { select: { nome: true } }, pedido: { select: { status: true } } },
@@ -275,8 +377,9 @@ async function abrir(token) {
   const base = { cliente: primeiroNome(link.cliente.nome), totalPratos: link.totalPratos, tipoRefeicao: link.tipoRefeicao, recado: link.recado };
   if (link.pedidoId) return { ...base, situacao: 'enviado' };
   if (link.expiraEm < new Date()) return { ...base, situacao: 'expirado' };
-  if (!link.abertoEm) await prisma.linkPedido.update({ where: { id: link.id }, data: { abertoEm: new Date() } });
-  return { ...base, situacao: 'aberto', expiraEm: link.expiraEm, grupos: await catalogo() };
+  if (!link.abertoEm && !equipe) await prisma.linkPedido.update({ where: { id: link.id }, data: { abertoEm: new Date() } });
+  const grupos = await catalogo();
+  return { ...base, situacao: 'aberto', expiraEm: link.expiraEm, grupos, sugestao: await sugestao(grupos) };
 }
 
 async function enviar(token, { pratos, observacoes }) {
@@ -317,6 +420,7 @@ async function enviar(token, { pratos, observacoes }) {
 
 module.exports = {
   GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS,
-  catalogo, montarCatalogo, validarPratos, etapaDe, custoPelaFicha,
+  catalogo, montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
+  confirmarPedido, entregarPedido,
   criar, listar, cancelar, confirmar, entregar, abrir, enviar,
 };

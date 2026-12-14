@@ -108,3 +108,15 @@
 .lk-tirar { appearance: none; border: 0; background: none; color: var(--muted); font-weight: 700; font-size: 12.5px; cursor: pointer; padding: 4px; text-decoration: underline; }
 .lk-centro { text-align: center; padding: 70px 10px; }
 .lk-centro h1 { margin-top: 0; }
+
+.lk-sugere { margin-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.lk-sugere b { font-weight: 800; }
+
+/* link discreto dentro de texto */
+.nv .nv-link { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.nv .nv-link:hover { color: var(--nv-brand, #bc2026); }
+/* menu novo: telas antigas recolhidas */
+.nav-antigas { margin-top: 10px; }
+.nav-antigas summary { list-style: none; cursor: pointer; padding: 8px 18px; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.45); }
+.nav-antigas summary::-webkit-details-marker { display: none; }
+.nav-antigas summary:hover { color: rgba(255,255,255,.8); }

@@ -140,11 +140,13 @@ export const linksApi = {
   cancelar:  (id)       => api.delete(`/links/${id}`),
   confirmar: (id, data) => api.post(`/links/${id}/confirmar`, data),
   entregar:  (id)       => api.post(`/links/${id}/entregar`),
+  confirmarPedido: (pedidoId, data) => api.post(`/links/pedido/${pedidoId}/confirmar`, data),
+  entregarPedido:  (pedidoId)       => api.post(`/links/pedido/${pedidoId}/entregar`),
 };
 
 // Link do cliente (público, sem login)
 export const linkPublicoApi = {
-  abrir:  (token)       => portalApi.get(`/link/${token}`),
+  abrir:  (token, equipe) => portalApi.get(`/link/${token}`, equipe ? { params: { equipe: 1 } } : undefined),
   enviar: (token, data) => portalApi.post(`/link/${token}/enviar`, data),
 };
 

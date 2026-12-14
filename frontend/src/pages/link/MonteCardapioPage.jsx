@@ -8,6 +8,8 @@ import '../../styles/novo.css';
 
 const REFEICAO = { ALMOCO: 'almoço', JANTAR: 'jantar' };
 const LIMITE_LISTA_DIRETA = 14; // acima disso o grupo abre por família
+const TAMANHO_DO_LOTE_SUGERIDO = 5;
+const descreve = (i) => (i.gramagem > 0 ? `${i.nome} ${i.gramagem} g` : i.nome);
 
 function Centro({ titulo, texto }) {
   return (
@@ -23,6 +25,8 @@ function Centro({ titulo, texto }) {
 
 export default function MonteCardapioPage() {
   const { token } = useParams();
+  // Quando é a equipe montando pelo cliente (aberto pela tela de Pedidos), mudam só os textos.
+  const equipe = new URLSearchParams(window.location.search).get('equipe') === '1';
   const [dados, setDados]   = useState(null);
   const [falha, setFalha]   = useState(null);
   const [tela, setTela]     = useState('montar');      // montar | revisar | enviado
@@ -34,9 +38,11 @@ export default function MonteCardapioPage() {
   const [obs, setObs]       = useState('');
   const [enviando, setEnviando] = useState(false);
   const [erroEnvio, setErroEnvio] = useState(null);
+  const [rodada, setRodada] = useState(0);             // muda a cada sugestão, para variar as combinações
+  const [recusados, setRecusados] = useState([]);      // proteínas que o cliente tirou: a sugestão não traz de volta
 
   useEffect(() => {
-    linkPublicoApi.abrir(token)
+    linkPublicoApi.abrir(token, equipe)
       .then((res) => {
         setDados(res.data);
         const g = {};
@@ -62,7 +68,9 @@ export default function MonteCardapioPage() {
   if (!dados) return <Centro titulo="Abrindo o seu cardápio" texto="Só um instante." />;
   if (dados.situacao === 'expirado') return <Centro titulo="Este link venceu" texto="Peça um novo para quem te atendeu na Meal Time." />;
   if (dados.situacao === 'enviado' || tela === 'enviado')
-    return <Centro titulo="Pedido enviado" texto="Recebemos o seu cardápio. A equipe confirma o valor pelo WhatsApp antes de produzir." />;
+    return equipe
+      ? <Centro titulo="Cardápio registrado" texto="Pode fechar esta aba. O pedido está em Para confirmar, na tela de Pedidos." />
+      : <Centro titulo="Pedido enviado" texto="Recebemos o seu cardápio. A equipe confirma o valor pelo WhatsApp antes de produzir." />;
 
   const obrigatorioFaltando = grupos.find((g) => g.obrigatorio && !escolha[g.chave]);
   const porque = faltam === 0
@@ -83,6 +91,8 @@ export default function MonteCardapioPage() {
   };
 
   const tirar = (id) => {
+    const saiu = pratos.find((p) => p.id === id);
+    if (saiu) setRecusados((r) => [...r, saiu.itens[0].preparoId]);
     const novos = pratos.filter((p) => p.id !== id);
     setPratos(novos);
     setQtd(Math.max(Math.min(5, total - novos.reduce((s, p) => s + p.quantidade, 0)), 1));
@@ -104,7 +114,41 @@ export default function MonteCardapioPage() {
     }
   };
 
-  const resumoItens = (itens) => itens.slice(1).map((i) => `${i.nome} ${i.gramagem} g`).join(', ');
+  const resumoItens = (itens) => itens.slice(1).map(descreve).join(', ');
+
+  // Sugestão: fecha os pratos que faltam com os preparos que mais saem, em lotes de 5,
+  // um preparo diferente por lote. O cliente tira o que não quiser.
+  const ordem = dados.sugestao || {};
+  const podeSugerir = faltam > 0 && (ordem.proteina || []).length > 0;
+  const sugerir = () => {
+    const nLotes = Math.max(1, Math.round(faltam / TAMANHO_DO_LOTE_SUGERIDO));
+    const base = Math.floor(faltam / nLotes), sobra = faltam % nLotes;
+    const jaNoPedido = new Set(pratos.flatMap((p) => p.itens.map((x) => x.preparoId)));
+    const novos = [];
+    for (let i = 0; i < nLotes; i++) {
+      const itens = grupos
+        .filter((g) => (ordem[g.chave] || []).length > 0)
+        .map((g) => {
+          // primeiro o que o cliente ainda não tem no pedido; se já tem de tudo, roda a lista inteira
+          const aceitos = ordem[g.chave].filter((id) => !recusados.includes(id));
+          const todos = aceitos.length > 0 ? aceitos : ordem[g.chave];
+          const ineditos = todos.filter((id) => !jaNoPedido.has(id));
+          const lista = ineditos.length > 0 ? ineditos : todos;
+          const preparoId = lista[(i + (ineditos.length > 0 ? 0 : rodada)) % lista.length];
+          return { chave: g.chave, preparoId, nome: nomePorId.get(preparoId), gramagem: gramas[g.chave] ?? g.padrao };
+        });
+      const assinatura = itens.map((x) => x.preparoId).join('|');
+      const quantidade = base + (i < sobra ? 1 : 0);
+      const igual = novos.find((n) => n.assinatura === assinatura);
+      if (igual) igual.quantidade += quantidade;            // mesma combinação: soma em vez de duplicar a linha
+      else novos.push({ id: Date.now() + i, quantidade, itens, assinatura });
+    }
+    setPratos([...pratos, ...novos.map(({ assinatura, ...p }) => p)]);
+    setRodada((r) => r + 1);
+    setEscolha({});
+    setTela('revisar');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // ── Revisão ────────────────────────────────────────────────────────────────
   if (tela === 'revisar') {
@@ -122,7 +166,7 @@ export default function MonteCardapioPage() {
               <div className="lk-item" key={p.id}>
                 <b>{p.quantidade}×</b>
                 <div>
-                  {p.itens[0].nome} {p.itens[0].gramagem} g
+                  {descreve(p.itens[0])}
                   {p.itens.length > 1 && <small>{resumoItens(p.itens)}</small>}
                 </div>
                 <button className="lk-tirar" onClick={() => tirar(p.id)}>Tirar</button>
@@ -136,6 +180,9 @@ export default function MonteCardapioPage() {
               Montar mais {faltam} {faltam === 1 ? 'prato' : 'pratos'}
             </button>
           )}
+          {podeSugerir && (
+            <button className="lk-cta sec" onClick={sugerir}>Sugerir {faltam === total ? 'o cardápio' : 'o restante'}</button>
+          )}
 
           <div className="lk-grupo">
             <h2>Alguma observação <span>opcional</span></h2>
@@ -148,12 +195,12 @@ export default function MonteCardapioPage() {
 
           {erroEnvio && <div className="nv-msg err" style={{ marginTop: 14 }}>{erroEnvio}</div>}
           <button className="lk-cta" onClick={enviar} disabled={faltam > 0 || enviando || pratos.length === 0}>
-            {enviando ? 'Enviando…' : 'Enviar pedido'}
+            {enviando ? 'Enviando…' : equipe ? 'Registrar cardápio' : 'Enviar pedido'}
           </button>
           <div className="lk-porque">
             {faltam > 0
               ? `Faltam ${faltam} ${faltam === 1 ? 'prato' : 'pratos'} para fechar os ${total} combinados.`
-              : 'A equipe confirma o valor pelo WhatsApp antes de produzir.'}
+              : equipe ? 'Depois de registrar, confirme o valor na tela de Pedidos.' : 'A equipe confirma o valor pelo WhatsApp antes de produzir.'}
           </div>
         </div>
       </div>
@@ -165,11 +212,21 @@ export default function MonteCardapioPage() {
     <div className="nv lk">
       <div className="lk-wrap">
         <div className="lk-marca">Meal Time <i>Dietas</i></div>
-        <h1>{dados.cliente ? `${dados.cliente}, monte seu cardápio` : 'Monte seu cardápio'}</h1>
+        <h1>{equipe ? `Cardápio de ${dados.cliente || 'cliente'}` : dados.cliente ? `${dados.cliente}, monte seu cardápio` : 'Monte seu cardápio'}</h1>
         <p className="lk-sub">
           {total} pratos de {REFEICAO[dados.tipoRefeicao] || 'refeição'}. Escolha um prato, diga quantos iguais quer e repita até fechar.
         </p>
         {dados.recado && <div className="lk-recado">{dados.recado}</div>}
+
+        {podeSugerir && (
+          <div className="nv-card lk-sugere">
+            <div>
+              <b>Prefere uma sugestão?</b>
+              <div className="nv-hint">Fechamos {faltam === total ? `os ${total} pratos` : `os ${faltam} que faltam`} com os preparos que mais saem. Você tira o que não quiser.</div>
+            </div>
+            <button className="nv-btn" onClick={sugerir}>Sugerir</button>
+          </div>
+        )}
 
         {grupos.map((g) => (
           <section className="lk-grupo" key={g.chave}>
@@ -220,7 +277,7 @@ export default function MonteCardapioPage() {
                 </>
               );
             })()}
-            {escolha[g.chave] && (
+            {escolha[g.chave] && g.gramagens.some((x) => x > 0) && (
               <div className="lk-gr">
                 <small>Quantidade no prato</small>
                 {g.gramagens.map((gr) => (
