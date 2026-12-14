@@ -276,20 +276,39 @@ const PEDIDO_DA_LISTA = {
 };
 const CLIENTE_DA_LISTA = { id: true, nome: true, telefone: true, crmLeadUrl: true };
 
-function resumoDoPedido(pedido) {
+/**
+ * Função pura: custo do pedido = ingredientes pela ficha + embalagem padrão por
+ * prato (D100 + selo + etiqueta da loja, vinda do MealControl). Sem o número da
+ * embalagem, soma só os ingredientes e avisa.
+ */
+function custoComEmbalagem(lotes, embalagem) {
+  const ing = custoPelaFicha(lotes);
+  const pratos = (lotes || []).reduce((s, l) => s + l.quantidade, 0);
+  const porPrato = embalagem?.total > 0 ? embalagem.total : 0;
+  const emb = Math.round(porPrato * pratos * 100) / 100;
+  return { ...ing, ingredientes: ing.total, embalagem: emb, embalagemPorPrato: porPrato, total: Math.round((ing.total + emb) * 100) / 100 };
+}
+
+function resumoDoPedido(pedido, embalagem = null) {
   if (!pedido) return null;
   const lotes = pedido.versoes?.[0]?.lotes || [];
+  const porPrato = embalagem?.total > 0 ? embalagem.total : 0;
   return {
     id: pedido.id, status: pedido.status, valorTotal: pedido.valorTotal, observacoes: pedido.observacoes,
     ordemId: pedido.ordemProducao?.id || null,
-    custoFicha: custoPelaFicha(lotes),
-    pratos: lotes.map((lote) => ({
+    custoFicha: custoComEmbalagem(lotes, embalagem),
+    pratos: lotes.map((lote) => {
+      const c = custoDoPrato(lote.itens);
+      return {
       quantidade: lote.quantidade,
-      ...custoDoPrato(lote.itens),
+      ...c,
+      ingredientes: c.custo,
+      custo: c.custo > 0 ? Math.round((c.custo + porPrato) * 100) / 100 : 0,
       itens: [...lote.itens]
         .sort((a, b) => ORDEM_GRUPOS.indexOf(a.grupoNome) - ORDEM_GRUPOS.indexOf(b.grupoNome))
         .map((i) => ({ grupo: i.grupoNome, nome: i.preparo.nome, gramagem: i.gramagem })),
-    })),
+      };
+    }),
   };
 }
 
@@ -298,7 +317,7 @@ function resumoDoPedido(pedido) {
  * pelas telas antigas. Cada linha diz em que passo está e o que falta fazer.
  */
 async function listar() {
-  const [links, avulsos] = await Promise.all([
+  const [links, avulsos, ajuste] = await Promise.all([
     prisma.linkPedido.findMany({
       orderBy: { createdAt: 'desc' },
       take: 200,
@@ -310,14 +329,16 @@ async function listar() {
       take: 200,
       select: { ...PEDIDO_DA_LISTA, cliente: { select: CLIENTE_DA_LISTA } },
     }),
+    prisma.ajuste.findUnique({ where: { chave: 'embalagem_padrao' } }).catch(() => null),
   ]);
+  const embalagem = ajuste?.valor || null;
   const doLink = links.map((l) => ({
     id: l.id, linkId: l.id, origem: 'link', token: l.token,
     totalPratos: l.totalPratos, tipoRefeicao: l.tipoRefeicao, recado: l.recado,
     expiraEm: l.expiraEm, createdAt: l.createdAt, abertoEm: l.abertoEm, enviadoEm: l.enviadoEm, criadoPor: l.criadoPor,
     cliente: l.cliente,
     etapa: etapaDe(l),
-    pedido: resumoDoPedido(l.pedido),
+    pedido: resumoDoPedido(l.pedido, embalagem),
   }));
   const semLink = avulsos.map((p) => ({
     id: `p:${p.id}`, linkId: null, origem: 'interno', token: null,
@@ -325,7 +346,7 @@ async function listar() {
     expiraEm: null, createdAt: p.createdAt, abertoEm: null, enviadoEm: null, criadoPor: null,
     cliente: p.cliente,
     etapa: etapaDoPedido(p.status),
-    pedido: resumoDoPedido(p),
+    pedido: resumoDoPedido(p, embalagem),
   }));
   const linhas = [...doLink, ...semLink].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const codigos = codigosDosPedidos(linhas
@@ -335,7 +356,7 @@ async function listar() {
     const cods = l.pedido && codigos.get(l.pedido.id);
     if (cods) l.pedido.pratos.forEach((p, i) => { p.codigo = cods[i]; });
   }
-  return linhas;
+  return Object.assign(linhas, { embalagem });
 }
 
 /**
@@ -606,7 +627,7 @@ async function enviar(token, { pratos, observacoes }) {
 module.exports = {
   GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS,
   catalogo, montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
-  custoDoPrato, codigosDosPedidos, completarCatalogo, mesmoTelefone,
+  custoDoPrato, custoComEmbalagem, codigosDosPedidos, completarCatalogo, mesmoTelefone,
   confirmarPedido, entregarPedido, cardapioDoPedido, trocarPratos,
   criar, listar, cancelar, confirmar, entregar, abrir, enviar,
 };

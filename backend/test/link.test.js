@@ -174,3 +174,13 @@ test('CRM: o que vai para a ficha em cada passo (valor só na confirmação)', (
   assert.deepEqual(dadosDoPasso(pedido, 'confirmado'), { leadId: 'L1', evento: 'confirmado', pedidoId: 'P1', pratos: 10, refeicao: 'jantar', valor: 320 });
   assert.equal(dadosDoPasso(pedido, 'entregue').valor, null);
 });
+
+test('custo do pedido soma a embalagem padrão por prato; sem ela, só ingredientes', () => {
+  const { custoComEmbalagem } = require('../src/services/linkPedido.service');
+  const lotes = [{ quantidade: 5, itens: [{ gramagem: 100, preparo: { mcCustoKg: 20 } }] }, { quantidade: 5, itens: [{ gramagem: 100, preparo: { mcCustoKg: 10 } }] }];
+  const c = custoComEmbalagem(lotes, { total: 0.97 });
+  assert.equal(c.ingredientes, 15);
+  assert.equal(c.embalagem, 9.7);
+  assert.equal(c.total, 24.7);
+  assert.equal(custoComEmbalagem(lotes, null).total, 15);
+});

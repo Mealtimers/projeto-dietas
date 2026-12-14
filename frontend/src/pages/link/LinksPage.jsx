@@ -318,9 +318,16 @@ export default function LinksPage() {
                     {l.etapa === 'recebido' && (
                       <div className="nv-confirma">
                         <div>
-                          <span className="nv-cap">Custo pela ficha</span>
-                          <div style={{ fontWeight: 800, fontSize: 18 }}>{l.pedido.custoFicha.total > 0 ? brl(l.pedido.custoFicha.total) : 'Sem custo'}</div>
-                          {l.pedido.custoFicha.total > 0 && <div className="nv-hint">{brl(l.pedido.custoFicha.total / l.totalPratos)} por refeição, em média</div>}
+                          <span className="nv-cap">Custo do pedido</span>
+                          <div style={{ fontWeight: 800, fontSize: 18 }}>{l.pedido.custoFicha.ingredientes > 0 ? brl(l.pedido.custoFicha.total) : 'Sem custo'}</div>
+                          {l.pedido.custoFicha.ingredientes > 0 && <div className="nv-hint">{brl(l.pedido.custoFicha.total / l.totalPratos)} por refeição, em média</div>}
+                          {l.pedido.custoFicha.ingredientes > 0 && (
+                            <div className="nv-hint">
+                              {l.pedido.custoFicha.embalagem > 0
+                                ? `Ingredientes ${brl(l.pedido.custoFicha.ingredientes)} + embalagem ${brl(l.pedido.custoFicha.embalagem)} (D100, selo e etiqueta, ${brl(l.pedido.custoFicha.embalagemPorPrato)} por prato)`
+                                : 'Só ingredientes: o custo da embalagem ainda não veio do MealControl'}
+                            </div>
+                          )}
                           {(l.pedido.custoFicha.itensSemCusto > 0 || l.pedido.custoFicha.itensSemPeso > 0) && (
                             <div className="nv-hint">
                               {[l.pedido.custoFicha.itensSemCusto > 0 && 'falta custo de item sem ficha', l.pedido.custoFicha.itensSemPeso > 0 && 'molho fora da conta'].filter(Boolean).join(' · ')}

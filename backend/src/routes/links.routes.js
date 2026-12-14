@@ -14,7 +14,8 @@ const responder = (fn) => async (req, res, next) => {
 };
 
 router.get('/', responder(async (req, res) => {
-  res.json({ links: await links.listar(), regras: { minPratos: links.MIN_PRATOS, maxPratos: links.MAX_PRATOS, validadeDias: links.VALIDADE_PADRAO_DIAS } });
+  const lista = await links.listar();
+  res.json({ links: lista, embalagem: lista.embalagem, regras: { minPratos: links.MIN_PRATOS, maxPratos: links.MAX_PRATOS, validadeDias: links.VALIDADE_PADRAO_DIAS } });
 }));
 
 router.post('/', responder(async (req, res) => {
