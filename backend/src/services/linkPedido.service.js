@@ -41,7 +41,7 @@ const erro = (status, message) => Object.assign(new Error(message), { status });
 async function catalogo() {
   const preparos = await prisma.preparoAlimento.findMany({
     where: { ativo: true, mcFichaOk: true, mealcontrolRecipeId: { not: null }, alimento: { ativo: true } },
-    select: { id: true, nome: true, mcCategoria: true, alimento: { select: { nome: true, grupo: { select: { nome: true } } } } },
+    select: { id: true, nome: true, mcCategoria: true, mealcontrolRecipeId: true, alimento: { select: { nome: true, grupo: { select: { nome: true } } } } },
     orderBy: [{ alimento: { nome: 'asc' } }, { nome: 'asc' }],
   });
   return montarCatalogo(preparos);
@@ -49,11 +49,14 @@ async function catalogo() {
 
 /** Função pura: agrupa os preparos oferecidos por grupo e por família (alimento). */
 function montarCatalogo(preparos) {
+  // Ficha que já está numa família de verdade não se repete em "Outros" (14/12/2026).
+  const fichaComFamilia = new Set(preparos.filter((p) => p.alimento?.nome !== 'Meal Control' && p.mealcontrolRecipeId != null).map((p) => p.mealcontrolRecipeId));
   return GRUPOS.map((g) => {
     const familias = new Map();
     for (const p of preparos) {
       if (p.alimento?.grupo?.nome !== g.grupoDb) continue;
       if (!CATEGORIAS_BASE.has(semAcento(p.mcCategoria))) continue; // prato pronto não entra
+      if (p.alimento.nome === 'Meal Control' && p.mealcontrolRecipeId != null && fichaComFamilia.has(p.mealcontrolRecipeId)) continue;
       const fam = p.alimento.nome === 'Meal Control' ? 'Outros' : p.alimento.nome;
       if (!familias.has(fam)) familias.set(fam, []);
       familias.get(fam).push({ id: p.id, nome: p.nome });

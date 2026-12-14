@@ -179,7 +179,19 @@ export default function PedidoFormPage() {
     Promise.all(promises)
       .then(async (results) => {
         const [cRes, aRes, gRes, extra1, extra2] = results;
-        const alimentosAtivos = aRes.data.filter((a) => a.ativo !== false);
+        // Talison (14/12/2026): no pedido só entra preparo com ficha técnica integrada
+        // no MealControl, para o planejamento e o custo saírem exatos. A pasta
+        // "Meal Control" (fichas importadas sem família) não é proteína base e sai da
+        // lista. O que um pedido antigo já usa continua aparecendo, para não sumir ao editar.
+        const usados = new Set(JSON.stringify(results.slice(3).map((r) => r?.data || null)).match(/c[a-z0-9]{20,}/g) || []);
+        const integrado = (p) => p.mealcontrolRecipeId != null && p.mcFichaOk !== false;
+        const alimentosAtivos = aRes.data
+          .filter((a) => a.ativo !== false || usados.has(a.id))
+          .map((a) => ({
+            ...a,
+            preparos: (a.preparos || []).filter((p) => usados.has(p.id) || (a.nome !== 'Meal Control' && integrado(p))),
+          }))
+          .filter((a) => a.preparos.length > 0 || usados.has(a.id));
         setClientes(cRes.data);
         setAlimentos(alimentosAtivos);
         setGrupos(gRes.data);

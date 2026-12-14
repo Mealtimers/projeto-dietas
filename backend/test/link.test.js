@@ -184,3 +184,12 @@ test('custo do pedido soma a embalagem padrão por prato; sem ela, só ingredien
   assert.equal(c.total, 24.7);
   assert.equal(custoComEmbalagem(lotes, null).total, 15);
 });
+
+test('catálogo: ficha que já tem família não se repete em Outros', () => {
+  const { montarCatalogo } = require('../src/services/linkPedido.service');
+  const prep = (id, nome, alimento, ficha) => ({ id, nome, mcCategoria: 'CARBOIDRATOS', mealcontrolRecipeId: ficha, alimento: { nome: alimento, grupo: { nome: 'Leguminosa' } } });
+  const cat = montarCatalogo([prep('a', 'Lentilha Refogada', 'Lentilha', 309340), prep('b', 'Lentilha', 'Meal Control', 309340), prep('c', 'Ervilha seca', 'Meal Control', 1)]);
+  const fams = cat.flatMap((g) => g.familias.map((f) => `${f.nome}: ${f.opcoes.map((o) => o.nome).join(',')}`));
+  assert.ok(fams.includes('Lentilha: Lentilha Refogada'));
+  assert.ok(fams.includes('Outros: Ervilha seca'));
+});
