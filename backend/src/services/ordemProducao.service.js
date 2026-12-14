@@ -4,12 +4,13 @@ const prisma = require('../lib/prisma');
 
 const GRUPO_ORDER = ['Proteína', 'Carboidrato', 'Leguminosa', 'Legumes', 'Molho'];
 
-async function gerarOrdem(pedidoId) {
-  const versaoAtiva = await prisma.cardapioVersao.findFirst({
+async function versaoAtivaDe(pedidoId) {
+  return prisma.cardapioVersao.findFirst({
     where: { pedidoId, ativo: true },
     include: {
       lotes: {
-        orderBy: { quantidade: 'desc' },
+        // mesma ordem da tela de Pedidos: a combinação 1 é o código 01
+        orderBy: [{ posicao: 'asc' }, { quantidade: 'desc' }, { id: 'asc' }],
         include: {
           itens: {
             include: {
@@ -23,10 +24,19 @@ async function gerarOrdem(pedidoId) {
     },
     orderBy: { numero: 'desc' },
   });
+}
 
+async function gerarOrdem(pedidoId) {
+  const versaoAtiva = await versaoAtivaDe(pedidoId);
   if (!versaoAtiva || versaoAtiva.lotes.length === 0)
     throw new Error('Nenhuma versão de cardápio ativa encontrada. Gere o cardápio primeiro.');
 
+  const itensConsolidados = consolidar(versaoAtiva);
+  return criarOrdem(pedidoId, itensConsolidados);
+}
+
+/** Somatório da cozinha e mapa de montagem de uma versão do cardápio. */
+function consolidar(versaoAtiva) {
   // ── A) Consolidado de Cozinha ──────────────────────────────────────────────
   const acc = {};
   for (const lote of versaoAtiva.lotes) {
@@ -76,14 +86,26 @@ async function gerarOrdem(pedidoId) {
 
   const totalPratos = versaoAtiva.lotes.reduce((s, l) => s + l.quantidade, 0);
 
-  const itensConsolidados = {
+  return {
     versaoNumero:     versaoAtiva.numero,
     geradoEm:         new Date().toISOString(),
     totalPratos,
     consolidadoCozinha,
     mapaMontagem,
   };
+}
 
+/**
+ * Troca de sabor depois de confirmado: refaz o somatório da ordem que já existe,
+ * a partir da versão ativa do cardápio. Não muda status.
+ */
+async function recalcularOrdem(pedidoId) {
+  const versaoAtiva = await versaoAtivaDe(pedidoId);
+  if (!versaoAtiva || versaoAtiva.lotes.length === 0) return null;
+  return prisma.ordemProducao.update({ where: { pedidoId }, data: { itensConsolidados: consolidar(versaoAtiva) } });
+}
+
+async function criarOrdem(pedidoId, itensConsolidados) {
   // Atomic: revalida status + cria ordem + atualiza pedido em uma única transação,
   // protegendo contra duplo clique e contra mudança de status concorrente.
   const ordem = await prisma.$transaction(async (tx) => {
@@ -116,4 +138,4 @@ async function gerarOrdem(pedidoId) {
   return ordem;
 }
 
-module.exports = { gerarOrdem };
+module.exports = { gerarOrdem, recalcularOrdem, consolidar };

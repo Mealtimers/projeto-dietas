@@ -60,7 +60,7 @@ export default function LinksPage() {
   const [form, setForm]         = useState(FORM_VAZIO);
   const [valor, setValor]       = useState({});            // id -> texto digitado
   const [ocupado, setOcupado]   = useState(null);
-  const chaveTour = `dietas_tour_pedidos_${getUser() || 'anon'}`;
+  const chaveTour = `dietas_tour_pedidos_v2_${getUser() || 'anon'}`;
   const [tour, setTour]         = useState(() => { try { return !localStorage.getItem(chaveTour); } catch { return false; } });
 
   const carregar = () => linksApi.listar().then((res) => { setLinhas(res.data.links); setRegras(res.data.regras); });
@@ -163,9 +163,10 @@ export default function LinksPage() {
           <div className="nv-card" style={{ display: 'grid', gap: 8 }}>
             <span className="nv-cap">Tudo numa tela só, em quatro passos</span>
             <div><b>1. Novo pedido.</b> Cliente e quantidade de pratos. Depois você envia o link para ele montar ou monta na hora.</div>
-            <div><b>2. Para confirmar.</b> O cardápio chega aqui com os pratos e o custo pela ficha.</div>
+            <div><b>2. Para confirmar.</b> O cardápio chega com o código de cada combinação (T01, T02), que vai na etiqueta, e o custo por prato pela ficha.</div>
             <div><b>3. Confirmar.</b> Você digita o valor combinado e o pedido vai para a fábrica, na aba Dietas personalizadas do MealControl.</div>
             <div><b>4. Entregue.</b> Um clique fecha o pedido.</div>
+            <div><b>Cliente pediu troca?</b> Abra o pedido e toque em Trocar sabores. Vale até a produção juntar o pedido no planejamento: o custo e o somatório da fábrica se refazem sozinhos.</div>
             <div className="nv-acoes" style={{ justifyContent: 'flex-start', marginTop: 4 }}>
               <button className="nv-btn sm pri" onClick={fecharTour}>Entendi</button>
               <button className="nv-btn sm" onClick={fecharTour}>Pular</button>
@@ -304,7 +305,12 @@ export default function LinksPage() {
                       {l.pedido.pratos.map((p, i) => (
                         <div className="nv-prato" key={i}>
                           <b>{p.quantidade}×</b>
-                          <div>{p.itens.map((it) => (it.gramagem > 0 ? `${it.nome} ${it.gramagem} g` : it.nome)).join(' · ')}</div>
+                          <div>
+                            {p.codigo && <span className="nv-cod">{p.codigo}</span>}
+                            {p.itens.map((it) => (it.gramagem > 0 ? `${it.nome} ${it.gramagem} g` : it.nome)).join(' · ')}
+                            {p.semCusto?.length > 0 && <div className="nv-hint">Sem custo na ficha: {p.semCusto.join(', ')}</div>}
+                          </div>
+                          <span className="nv-custo">{p.custo > 0 ? `${brl(p.custo)} /prato` : ''}</span>
                         </div>
                       ))}
                     </div>
@@ -314,12 +320,17 @@ export default function LinksPage() {
                         <div>
                           <span className="nv-cap">Custo pela ficha</span>
                           <div style={{ fontWeight: 800, fontSize: 18 }}>{l.pedido.custoFicha.total > 0 ? brl(l.pedido.custoFicha.total) : 'Sem custo'}</div>
-                          {l.pedido.custoFicha.itensSemCusto > 0 && <div className="nv-hint">{l.pedido.custoFicha.itensSemCusto} item(ns) sem custo na ficha</div>}
-                          {l.pedido.custoFicha.itensSemPeso > 0 && <div className="nv-hint">Sem contar o molho</div>}
+                          {l.pedido.custoFicha.total > 0 && <div className="nv-hint">{brl(l.pedido.custoFicha.total / l.totalPratos)} por refeição, em média</div>}
+                          {(l.pedido.custoFicha.itensSemCusto > 0 || l.pedido.custoFicha.itensSemPeso > 0) && (
+                            <div className="nv-hint">
+                              {[l.pedido.custoFicha.itensSemCusto > 0 && 'falta custo de item sem ficha', l.pedido.custoFicha.itensSemPeso > 0 && 'molho fora da conta'].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
                         </div>
                         <div className="nv-field" style={{ width: 160 }}>
                           <label htmlFor={`valor-${l.id}`}>Valor combinado (R$)</label>
                           <input id={`valor-${l.id}`} inputMode="decimal" placeholder="0,00" value={valor[l.id] ?? ''} onChange={(e) => setValor((x) => ({ ...x, [l.id]: e.target.value }))} />
+                          {!semValor && <div className="nv-hint">{brl(v / l.totalPratos)} por refeição</div>}
                         </div>
                         <div>
                           <button className="nv-btn pri" disabled={semValor || ocupado === l.id}
@@ -331,8 +342,11 @@ export default function LinksPage() {
                       </div>
                     )}
                     <div className="nv-hint">
-                      <Link className="nv-link" to={`/pedidos/${l.pedido.id}`}>Ajustar pratos</Link>
-                      {l.pedido.ordemId && <> · <Link className="nv-link" to={`/producao/${l.pedido.ordemId}`}>Somatório da fábrica</Link></>}
+                      {['recebido', 'em_producao'].includes(l.etapa) && (
+                        <a className="nv-link" href={`/trocar/${l.pedido.id}`} target="_blank" rel="noreferrer">Trocar sabores</a>
+                      )}
+                      {['recebido', 'em_producao'].includes(l.etapa) && l.pedido.ordemId && ' · '}
+                      {l.pedido.ordemId && <Link className="nv-link" to={`/producao/${l.pedido.ordemId}`}>Somatório da fábrica</Link>}
                     </div>
                   </div>
                 )}

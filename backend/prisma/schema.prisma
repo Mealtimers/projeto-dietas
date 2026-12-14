@@ -192,6 +192,7 @@ model LoteCardapio {
   versaoId   String
   versao     CardapioVersao @relation(fields: [versaoId], references: [id], onDelete: Cascade)
   quantidade Int
+  posicao    Int            @default(0) // ordem em que a combinação foi montada: dá o número do código (T01, T02...)
   itens      ItemLote[]
 
   @@index([versaoId])

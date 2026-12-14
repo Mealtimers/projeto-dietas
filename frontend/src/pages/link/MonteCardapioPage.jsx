@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { linkPublicoApi } from '../../services/api';
+import { linkPublicoApi, linksApi } from '../../services/api';
 import '../../styles/novo.css';
 
 // Link em que o cliente monta o próprio cardápio (público, pensado para o celular).
@@ -10,6 +10,8 @@ const REFEICAO = { ALMOCO: 'almoço', JANTAR: 'jantar' };
 const LIMITE_LISTA_DIRETA = 14; // acima disso o grupo abre por família
 const TAMANHO_DO_LOTE_SUGERIDO = 5;
 const descreve = (i) => (i.gramagem > 0 ? `${i.nome} ${i.gramagem} g` : i.nome);
+// Assinatura do cardápio: diz se a troca mudou alguma coisa (não deixa salvar o que está igual).
+const assinar = (pratos, obs) => JSON.stringify([pratos.map((p) => [p.quantidade, p.itens.map((i) => [i.preparoId, i.gramagem])]), (obs || '').trim()]);
 
 function Centro({ titulo, texto }) {
   return (
@@ -24,9 +26,11 @@ function Centro({ titulo, texto }) {
 }
 
 export default function MonteCardapioPage() {
-  const { token } = useParams();
+  const { token, pedidoId } = useParams();
+  // Troca: a equipe abre o cardápio que o cliente já mandou para trocar um sabor (rota /trocar/:pedidoId).
+  const troca = Boolean(pedidoId);
   // Quando é a equipe montando pelo cliente (aberto pela tela de Pedidos), mudam só os textos.
-  const equipe = new URLSearchParams(window.location.search).get('equipe') === '1';
+  const equipe = troca || new URLSearchParams(window.location.search).get('equipe') === '1';
   const [dados, setDados]   = useState(null);
   const [falha, setFalha]   = useState(null);
   const [tela, setTela]     = useState('montar');      // montar | revisar | enviado
@@ -40,22 +44,33 @@ export default function MonteCardapioPage() {
   const [erroEnvio, setErroEnvio] = useState(null);
   const [rodada, setRodada] = useState(0);             // muda a cada sugestão, para variar as combinações
   const [recusados, setRecusados] = useState([]);      // proteínas que o cliente tirou: a sugestão não traz de volta
+  const [editando, setEditando] = useState(null);      // id do prato que está sendo trocado
+  const [original, setOriginal] = useState('');        // troca: como o cardápio estava, para saber se algo mudou
 
   useEffect(() => {
-    linkPublicoApi.abrir(token, equipe)
+    const carregar = troca ? linksApi.cardapio(pedidoId) : linkPublicoApi.abrir(token, equipe);
+    carregar
       .then((res) => {
         setDados(res.data);
         const g = {};
         (res.data.grupos || []).forEach((grupo) => { g[grupo.chave] = grupo.padrao; });
         setGramas(g);
         setQtd(Math.min(5, res.data.totalPratos || 1));
+        if (troca) {
+          const atuais = (res.data.pratos || []).map((p, i) => ({ id: i + 1, ...p }));
+          setPratos(atuais);
+          setOriginal(assinar(atuais, res.data.observacoes || ''));
+          setObs(res.data.observacoes || '');
+          setTela('revisar');
+        }
       })
-      .catch((err) => setFalha(err.response?.data?.error || 'Não consegui abrir o link. Confira a internet e tente de novo.'));
-  }, [token]);
+      .catch((err) => setFalha(err.response?.data?.error || (troca ? 'Não consegui abrir o pedido.' : 'Não consegui abrir o link. Confira a internet e tente de novo.')));
+  }, [token, pedidoId]);
 
   const grupos  = dados?.grupos || [];
   const total   = dados?.totalPratos || 0;
-  const montados = pratos.reduce((s, p) => s + p.quantidade, 0);
+  // o prato que está sendo trocado sai da conta até voltar
+  const montados = pratos.filter((p) => p.id !== editando).reduce((s, p) => s + p.quantidade, 0);
   const faltam  = Math.max(total - montados, 0);
 
   const nomePorId = useMemo(() => {
@@ -64,9 +79,18 @@ export default function MonteCardapioPage() {
     return m;
   }, [grupos]);
 
-  if (falha) return <Centro titulo="Link indisponível" texto={falha} />;
-  if (!dados) return <Centro titulo="Abrindo o seu cardápio" texto="Só um instante." />;
+  if (falha) return <Centro titulo={troca ? 'Pedido indisponível' : 'Link indisponível'} texto={falha} />;
+  if (!dados) return <Centro titulo={troca ? 'Abrindo o pedido' : 'Abrindo o seu cardápio'} texto="Só um instante." />;
   if (dados.situacao === 'expirado') return <Centro titulo="Este link venceu" texto="Peça um novo para quem te atendeu na Meal Time." />;
+  if (troca && tela === 'enviado')
+    return (
+      <Centro
+        titulo="Troca salva"
+        texto={dados.emProducao
+          ? 'O somatório da fábrica já foi atualizado com a troca. Pode fechar esta aba.'
+          : 'Pode fechar esta aba. O pedido continua em Para confirmar, com o custo já refeito.'}
+      />
+    );
   if (dados.situacao === 'enviado' || tela === 'enviado')
     return equipe
       ? <Centro titulo="Cardápio registrado" texto="Pode fechar esta aba. O pedido está em Para confirmar, na tela de Pedidos." />
@@ -74,21 +98,44 @@ export default function MonteCardapioPage() {
 
   const obrigatorioFaltando = grupos.find((g) => g.obrigatorio && !escolha[g.chave]);
   const porque = faltam === 0
-    ? 'Você já montou todos os pratos combinados.'
+    ? (troca ? 'Todos os pratos já estão no pedido. Para mudar um, toque em Trocar.' : 'Você já montou todos os pratos combinados.')
     : obrigatorioFaltando ? `Escolha a ${obrigatorioFaltando.titulo.toLowerCase()} para continuar.` : '';
 
   const adicionar = () => {
     const itens = grupos
       .filter((g) => escolha[g.chave])
       .map((g) => ({ chave: g.chave, preparoId: escolha[g.chave], nome: nomePorId.get(escolha[g.chave]), gramagem: gramas[g.chave] }));
-    const novos = [...pratos, { id: Date.now(), quantidade: Math.min(qtd, faltam), itens }];
+    const antes = pratos.find((p) => p.id === editando);
+    const prato = { id: editando || Date.now(), codigo: antes?.codigo, quantidade: Math.min(qtd, faltam), itens };
+    // trocado volta para o mesmo lugar da lista (a posição dá o número do código)
+    const novos = editando ? pratos.map((p) => (p.id === editando ? prato : p)) : [...pratos, prato];
     const resta = total - novos.reduce((s, p) => s + p.quantidade, 0);
     setPratos(novos);
     setEscolha({});                       // a gramagem escolhida fica, para o próximo prato
     setQtd(Math.max(Math.min(5, resta), 1));
-    if (resta <= 0) setTela('revisar');
+    if (resta <= 0 || editando) setTela('revisar');
+    setEditando(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Trocar: abre o prato na montagem já marcado, para mudar só o que o cliente pediu.
+  const trocar = (p) => {
+    setEditando(p.id);
+    setEscolha(Object.fromEntries(p.itens.map((i) => [i.chave, i.preparoId])));
+    setGramas((g) => ({ ...g, ...Object.fromEntries(p.itens.map((i) => [i.chave, i.gramagem])) }));
+    setFamilia((f) => {
+      const x = { ...f };
+      for (const i of p.itens) {
+        const fam = grupos.find((g) => g.chave === i.chave)?.familias.find((ff) => ff.opcoes.some((o) => o.id === i.preparoId));
+        if (fam) x[i.chave] = fam.nome;
+      }
+      return x;
+    });
+    setQtd(p.quantidade);
+    setTela('montar');
+    window.scrollTo({ top: 0 });
+  };
+  const desistirDaTroca = () => { setEditando(null); setEscolha({}); setTela('revisar'); };
 
   const tirar = (id) => {
     const saiu = pratos.find((p) => p.id === id);
@@ -101,14 +148,16 @@ export default function MonteCardapioPage() {
   const enviar = async () => {
     setEnviando(true); setErroEnvio(null);
     try {
-      await linkPublicoApi.enviar(token, {
+      const corpo = {
         pratos: pratos.map((p) => ({ quantidade: p.quantidade, itens: p.itens.map((i) => ({ preparoId: i.preparoId, gramagem: i.gramagem })) })),
         observacoes: obs,
-      });
+      };
+      if (troca) await linksApi.trocarCardapio(pedidoId, corpo);
+      else await linkPublicoApi.enviar(token, corpo);
       setTela('enviado');
       window.scrollTo({ top: 0 });
     } catch (err) {
-      setErroEnvio(err.response?.data?.error || 'Não consegui enviar. Confira a internet e tente de novo.');
+      setErroEnvio(err.response?.data?.error || (troca ? 'Não consegui salvar a troca. Tente de novo.' : 'Não consegui enviar. Confira a internet e tente de novo.'));
     } finally {
       setEnviando(false);
     }
@@ -152,24 +201,36 @@ export default function MonteCardapioPage() {
 
   // ── Revisão ────────────────────────────────────────────────────────────────
   if (tela === 'revisar') {
+    const semMudanca = troca && assinar(pratos, obs) === original;
     return (
       <div className="nv lk" style={{ paddingBottom: 40 }}>
         <div className="lk-wrap">
           <div className="lk-marca">Meal Time <i>Dietas</i></div>
-          <h1>Seu pedido</h1>
+          <h1>{troca ? `Trocar sabores de ${dados.cliente}` : 'Seu pedido'}</h1>
           <p className="lk-sub">
             {montados} de {total} pratos em {pratos.length} {pratos.length === 1 ? 'combinação' : 'combinações'}.
+            {troca && ' Toque em Trocar no prato que o cliente quer mudar.'}
           </p>
+          {troca && dados.emProducao && (
+            <div className="lk-recado">
+              Este pedido já está em produção. A troca refaz o somatório que a fábrica vê no MealControl;
+              se a produção já juntou o pedido no planejamento do dia, avise a cozinha.
+            </div>
+          )}
 
           <div className="nv-card" style={{ marginTop: 16, padding: '4px 16px' }}>
             {pratos.map((p) => (
               <div className="lk-item" key={p.id}>
                 <b>{p.quantidade}×</b>
                 <div>
+                  {p.codigo && <span className="nv-cod">{p.codigo}</span>}
                   {descreve(p.itens[0])}
                   {p.itens.length > 1 && <small>{resumoItens(p.itens)}</small>}
                 </div>
-                <button className="lk-tirar" onClick={() => tirar(p.id)}>Tirar</button>
+                <span className="lk-acoes">
+                  <button className="lk-tirar" onClick={() => trocar(p)}>Trocar</button>
+                  <button className="lk-tirar" onClick={() => tirar(p.id)}>Tirar</button>
+                </span>
               </div>
             ))}
             {pratos.length === 0 && <p className="lk-sub" style={{ padding: '14px 0' }}>Nenhum prato montado ainda.</p>}
@@ -194,12 +255,14 @@ export default function MonteCardapioPage() {
           </div>
 
           {erroEnvio && <div className="nv-msg err" style={{ marginTop: 14 }}>{erroEnvio}</div>}
-          <button className="lk-cta" onClick={enviar} disabled={faltam > 0 || enviando || pratos.length === 0}>
-            {enviando ? 'Enviando…' : equipe ? 'Registrar cardápio' : 'Enviar pedido'}
+          <button className="lk-cta" onClick={enviar} disabled={faltam > 0 || enviando || pratos.length === 0 || semMudanca}>
+            {enviando ? (troca ? 'Salvando…' : 'Enviando…') : troca ? 'Salvar troca' : equipe ? 'Registrar cardápio' : 'Enviar pedido'}
           </button>
           <div className="lk-porque">
             {faltam > 0
               ? `Faltam ${faltam} ${faltam === 1 ? 'prato' : 'pratos'} para fechar os ${total} combinados.`
+              : semMudanca ? 'Nada mudou ainda.'
+              : troca ? (dados.emProducao ? 'Salvar atualiza o somatório da fábrica.' : 'Salvar refaz o custo. O pedido continua em Para confirmar.')
               : equipe ? 'Depois de registrar, confirme o valor na tela de Pedidos.' : 'A equipe confirma o valor pelo WhatsApp antes de produzir.'}
           </div>
         </div>
@@ -214,11 +277,20 @@ export default function MonteCardapioPage() {
         <div className="lk-marca">Meal Time <i>Dietas</i></div>
         <h1>{equipe ? `Cardápio de ${dados.cliente || 'cliente'}` : dados.cliente ? `${dados.cliente}, monte seu cardápio` : 'Monte seu cardápio'}</h1>
         <p className="lk-sub">
-          {total} pratos de {REFEICAO[dados.tipoRefeicao] || 'refeição'}. Escolha um prato, diga quantos iguais quer e repita até fechar.
+          {total} pratos de {REFEICAO[dados.tipoRefeicao] || 'refeição'}.{!troca && ' Escolha um prato, diga quantos iguais quer e repita até fechar.'}
         </p>
-        {dados.recado && <div className="lk-recado">{dados.recado}</div>}
+        {dados.recado && !troca && <div className="lk-recado">{dados.recado}</div>}
+        {editando && (
+          <div className="nv-card lk-sugere">
+            <div>
+              <b>Trocando {pratos.find((p) => p.id === editando)?.quantidade}× {descreve(pratos.find((p) => p.id === editando)?.itens[0] || {})}</b>
+              <div className="nv-hint">{equipe ? 'Mude só o que o cliente pediu' : 'Mude o que quiser'} e toque em Atualizar prato.</div>
+            </div>
+            <button className="nv-btn" onClick={desistirDaTroca}>Desistir</button>
+          </div>
+        )}
 
-        {podeSugerir && (
+        {podeSugerir && !editando && (
           <div className="nv-card lk-sugere">
             <div>
               <b>Prefere uma sugestão?</b>
@@ -303,7 +375,7 @@ export default function MonteCardapioPage() {
               <button aria-label="Um a mais" onClick={() => setQtd((q) => Math.min(q + 1, faltam))} disabled={qtd >= faltam}>+</button>
             </div>
           </div>
-          <button className="lk-cta" onClick={adicionar} disabled={Boolean(porque)}>Adicionar ao pedido</button>
+          <button className="lk-cta" onClick={adicionar} disabled={Boolean(porque)}>{editando ? 'Atualizar prato' : 'Adicionar ao pedido'}</button>
           <div className="lk-porque">{porque}</div>
         </section>
       </div>
@@ -314,7 +386,7 @@ export default function MonteCardapioPage() {
             <b>{montados} de {total} pratos</b>
             <small>{pratos.length} {pratos.length === 1 ? 'combinação' : 'combinações'} até aqui</small>
           </div>
-          <button onClick={() => setTela('revisar')} disabled={pratos.length === 0}>Ver pedido</button>
+          <button onClick={() => (editando ? desistirDaTroca() : setTela('revisar'))} disabled={pratos.length === 0}>Ver pedido</button>
         </div>
       </div>
     </div>

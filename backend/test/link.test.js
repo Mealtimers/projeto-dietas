@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://x:x@localhost:5432/x';
-const { montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha } = require('../src/services/linkPedido.service');
+const { montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha, custoDoPrato, codigosDosPedidos, completarCatalogo } = require('../src/services/linkPedido.service');
 
 const prep = (id, nome, alimento, grupo, cat) => ({ id, nome, mcCategoria: cat, alimento: { nome: alimento, grupo: { nome: grupo } } });
 const preparos = [
@@ -100,4 +100,58 @@ test('cliente novo pela tela de pedidos: limpa os dados e recusa o que falta', (
   assert.throws(() => validarClienteNovo({ nome: 'A', telefone: '53999990000', email: 'a@b.com' }), (e) => e.status === 400);
   assert.throws(() => validarClienteNovo({ nome: 'Ana Souza', telefone: '9999', email: 'a@b.com' }), (e) => e.status === 400);
   assert.throws(() => validarClienteNovo({ nome: 'Ana Souza', telefone: '53999990000', email: 'sem-arroba' }), (e) => e.status === 400);
+});
+
+// ── Códigos, custo por prato e troca (14/12/2026) ──────────────────────────
+const ped = (pedidoId, clienteId, nome, tipoRefeicao, combinacoes, dia) =>
+  ({ pedidoId, clienteId, nome, tipoRefeicao, combinacoes, createdAt: `2026-12-${dia}T10:00:00Z` });
+
+test('código: inicial do cliente e número em ordem, um por combinação', () => {
+  const c = codigosDosPedidos([ped('x', 'c1', 'Talison Braga', 'ALMOCO', 2, 10)]);
+  assert.deepEqual(c.get('x'), ['T01', 'T02']);
+});
+
+test('código: almoço e janta do mesmo cliente ganham A e J', () => {
+  const c = codigosDosPedidos([ped('a', 'c1', 'Talison', 'ALMOCO', 2, 10), ped('j', 'c1', 'Talison', 'JANTAR', 3, 11)]);
+  assert.deepEqual(c.get('a'), ['TA01', 'TA02']);
+  assert.deepEqual(c.get('j'), ['TJ01', 'TJ02', 'TJ03']);
+});
+
+test('código: mesma inicial ao mesmo tempo usa nome e sobrenome; acento não atrapalha', () => {
+  const c = codigosDosPedidos([ped('a', 'c1', 'Talison Braga', 'ALMOCO', 1, 10), ped('b', 'c2', 'Thaís Ávila', 'ALMOCO', 1, 11)]);
+  assert.deepEqual(c.get('a'), ['T01']);
+  assert.deepEqual(c.get('b'), ['TA01']);
+});
+
+test('código: dois pedidos de almoço do mesmo cliente continuam a numeração', () => {
+  const c = codigosDosPedidos([ped('1', 'c1', 'Djessica', 'ALMOCO', 2, 10), ped('2', 'c1', 'Djessica', 'ALMOCO', 1, 12)]);
+  assert.deepEqual(c.get('1'), ['D01', 'D02']);
+  assert.deepEqual(c.get('2'), ['D03']);
+});
+
+test('custo de um prato: soma a ficha e diz o que ficou de fora', () => {
+  const r = custoDoPrato([
+    { gramagem: 120, preparo: { nome: 'Frango', mcCustoKg: 25 } },
+    { gramagem: 100, preparo: { nome: 'Arroz', mcCustoKg: 5 } },
+    { gramagem: 80, preparo: { nome: 'Abobrinha', mcCustoKg: null } },
+    { gramagem: 0, preparo: { nome: 'Molho', mcCustoKg: 12 } },
+  ]);
+  assert.equal(r.custo, 3.5);
+  assert.deepEqual(r.semCusto, ['Abobrinha']);
+  assert.equal(r.semPeso, 1);
+});
+
+test('troca: o que o pedido já tem e saiu do catálogo continua escolhível, com a gramagem antiga', () => {
+  const lotes = [{ quantidade: 5, itens: [
+    { grupoNome: 'Proteína', preparoId: 'velho', gramagem: 110, preparo: { nome: 'Picadinho' } },
+    { grupoNome: 'Carboidrato', preparoId: 'c1', gramagem: 100, preparo: { nome: 'Arroz integral' } },
+  ] }];
+  const g = completarCatalogo(cat, lotes);
+  const prot = g.find((x) => x.chave === 'proteina');
+  assert.ok(prot.familias.find((f) => f.nome === 'Do pedido').opcoes.some((o) => o.id === 'velho'));
+  assert.ok(prot.gramagens.includes(110));
+  assert.equal(cat[0].familias.some((f) => f.nome === 'Do pedido'), false); // o catálogo original não muda
+  // e a troca valida contra esse catálogo, sem exigir proteína em combinação antiga
+  const ok = validarPratos([{ quantidade: 5, itens: [{ preparoId: 'velho', gramagem: 110 }] }], g, 5, { exigirObrigatorio: false });
+  assert.equal(ok[0].itens[0].grupoNome, 'Proteína');
 });

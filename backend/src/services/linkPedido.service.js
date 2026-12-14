@@ -100,13 +100,13 @@ async function sugestao(cat) {
  * combinada. Devolve os lotes prontos para gravar ou lança erro 400 com a frase
  * que o cliente lê.
  */
-function validarPratos(pratos, cat, totalPratos) {
+function validarPratos(pratos, cat, totalPratos, { exigirObrigatorio = true } = {}) {
   if (!Array.isArray(pratos) || pratos.length === 0) throw erro(400, 'Monte ao menos um prato.');
   if (pratos.length > 60) throw erro(400, 'Combinações demais num pedido só.');
 
-  const porPreparo = new Map(); // preparoId -> definição do grupo
+  const porPreparo = new Map(); // preparoId -> definição do grupo (com as gramagens que o catálogo aceita)
   for (const g of cat) {
-    const def = GRUPOS.find((x) => x.chave === g.chave);
+    const def = { ...GRUPOS.find((x) => x.chave === g.chave), gramagens: g.gramagens };
     for (const f of g.familias) for (const o of f.opcoes) porPreparo.set(o.id, def);
   }
 
@@ -129,7 +129,7 @@ function validarPratos(pratos, cat, totalPratos) {
       saida.push({ preparoId: String(it.preparoId), gramagem, grupoNome: def.item });
     }
     for (const g of GRUPOS) {
-      if (g.obrigatorio && !vistos.has(g.chave)) throw erro(400, `Prato ${n}: falta escolher a ${g.titulo.toLowerCase()}.`);
+      if (exigirObrigatorio && g.obrigatorio && !vistos.has(g.chave)) throw erro(400, `Prato ${n}: falta escolher a ${g.titulo.toLowerCase()}.`);
     }
     soma += quantidade;
     lotes.push({ quantidade, itens: saida });
@@ -207,6 +207,23 @@ function custoPelaFicha(lotes) {
   return { total: Math.round(total * 100) / 100, itensSemCusto: faltando, itensSemPeso: semPeso };
 }
 
+/**
+ * Função pura: custo de UM prato de uma combinação, pela ficha (gramagem × custo/kg).
+ * Diz também o que ficou de fora da conta: item sem custo na ficha e molho (sem peso).
+ */
+function custoDoPrato(itens) {
+  let custo = 0;
+  const semCusto = [];
+  let semPeso = 0;
+  for (const item of itens || []) {
+    if (!(item.gramagem > 0)) { semPeso++; continue; }
+    const kg = item.preparo?.mcCustoKg;
+    if (kg == null) { semCusto.push(item.preparo?.nome || 'item'); continue; }
+    custo += (item.gramagem / 1000) * kg;
+  }
+  return { custo: Math.round(custo * 100) / 100, semCusto, semPeso };
+}
+
 /** Função pura: passo de um pedido criado pelas telas antigas (sem link). */
 function etapaDoPedido(status) {
   if (status === 'CONCLUIDO') return 'entregue';
@@ -216,6 +233,8 @@ function etapaDoPedido(status) {
   return 'recebido'; // GERADO, AGUARDANDO_APROVACAO, APROVADO: cardápio pronto, falta confirmar
 }
 
+// A ordem das combinações é a da montagem; pedido antigo (sem posição) cai na ordem de quantidade.
+const ORDEM_DOS_LOTES = [{ posicao: 'asc' }, { quantidade: 'desc' }, { id: 'asc' }];
 const ORDEM_GRUPOS = ['Proteína', 'Carboidrato', 'Leguminosa', 'Legumes', 'Legume', 'Molho'];
 const PEDIDO_DA_LISTA = {
   id: true, status: true, valorTotal: true, observacoes: true, totalPratos: true, tipoRefeicao: true, createdAt: true, updatedAt: true,
@@ -226,7 +245,7 @@ const PEDIDO_DA_LISTA = {
     take: 1,
     select: {
       lotes: {
-        orderBy: { quantidade: 'desc' },
+        orderBy: ORDEM_DOS_LOTES,
         select: {
           quantidade: true,
           itens: { select: { gramagem: true, grupoNome: true, preparo: { select: { nome: true, mcCustoKg: true } } } },
@@ -246,6 +265,7 @@ function resumoDoPedido(pedido) {
     custoFicha: custoPelaFicha(lotes),
     pratos: lotes.map((lote) => ({
       quantidade: lote.quantidade,
+      ...custoDoPrato(lote.itens),
       itens: [...lote.itens]
         .sort((a, b) => ORDEM_GRUPOS.indexOf(a.grupoNome) - ORDEM_GRUPOS.indexOf(b.grupoNome))
         .map((i) => ({ grupo: i.grupoNome, nome: i.preparo.nome, gramagem: i.gramagem })),
@@ -287,7 +307,58 @@ async function listar() {
     etapa: etapaDoPedido(p.status),
     pedido: resumoDoPedido(p),
   }));
-  return [...doLink, ...semLink].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const linhas = [...doLink, ...semLink].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const codigos = codigosDosPedidos(linhas
+    .filter((l) => l.pedido && ['recebido', 'em_producao'].includes(l.etapa))
+    .map((l) => ({ pedidoId: l.pedido.id, clienteId: l.cliente.id, nome: l.cliente.nome, tipoRefeicao: l.tipoRefeicao, createdAt: l.createdAt, combinacoes: l.pedido.pratos.length })));
+  for (const l of linhas) {
+    const cods = l.pedido && codigos.get(l.pedido.id);
+    if (cods) l.pedido.pratos.forEach((p, i) => { p.codigo = cods[i]; });
+  }
+  return linhas;
+}
+
+/**
+ * Função pura: código de cada combinação (formato de refeição) dos pedidos que
+ * estão na mão da equipe, para a etiqueta e o rastreio na montagem.
+ *   - inicial do cliente + número em ordem: 10 pratos em 2 sabores = T01 (5x) e T02 (5x);
+ *   - cliente com almoço E janta ao mesmo tempo: TA01... e TJ01..., para separar nas etiquetas;
+ *   - duas pessoas com a mesma inicial ao mesmo tempo: a segunda usa as iniciais do nome e
+ *     do sobrenome (TB), para a auxiliar não confundir a marmita.
+ * Entrada: [{ pedidoId, clienteId, nome, tipoRefeicao, createdAt, combinacoes }]
+ * Saída: Map(pedidoId -> ['T01', 'T02', ...])
+ */
+function codigosDosPedidos(pedidos) {
+  const letras = (s) => String(s || '').normalize('NFD').replace(/[^A-Za-z\s]/g, '').toUpperCase().trim().split(/\s+/).filter(Boolean);
+  const porCliente = new Map();
+  for (const p of [...pedidos].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))) {
+    if (!porCliente.has(p.clienteId)) porCliente.set(p.clienteId, []);
+    porCliente.get(p.clienteId).push(p);
+  }
+  const usados = new Set();
+  const saida = new Map();
+  for (const lista of porCliente.values()) {
+    const partes = letras(lista[0].nome);
+    const nome = partes[0] || 'X';
+    const opcoes = [nome[0], partes.length > 1 ? nome[0] + partes[partes.length - 1][0] : null, nome.slice(0, 2)].filter(Boolean);
+    let prefixo = opcoes.find((o) => !usados.has(o));
+    for (let n = 2; !prefixo; n++) if (!usados.has(nome[0] + n)) prefixo = nome[0] + n;
+    usados.add(prefixo);
+
+    const separaRefeicao = new Set(lista.map((p) => p.tipoRefeicao)).size > 1;
+    const contador = {};
+    for (const p of lista) {
+      const letra = separaRefeicao ? (p.tipoRefeicao === 'JANTAR' ? 'J' : 'A') : '';
+      const chave = prefixo + letra;
+      const cods = [];
+      for (let i = 0; i < p.combinacoes; i++) {
+        contador[chave] = (contador[chave] || 0) + 1;
+        cods.push(chave + String(contador[chave]).padStart(2, '0'));
+      }
+      saida.set(p.pedidoId, cods);
+    }
+  }
+  return saida;
 }
 
 async function cancelar(id) {
@@ -365,6 +436,103 @@ async function pedidoDoLink(id) {
 const confirmar = async (id, dados) => confirmarPedido(await pedidoDoLink(id), dados);
 const entregar  = async (id) => entregarPedido(await pedidoDoLink(id));
 
+// ── Troca de sabores pela equipe (cliente pediu para trocar depois de enviar) ──
+const STATUS_QUE_ACEITAM_TROCA = ['GERADO', 'AGUARDANDO_APROVACAO', 'APROVADO', 'EM_PRODUCAO'];
+const chaveDoItem = (grupoNome) => (GRUPOS.find((g) => g.item === grupoNome || g.grupoDb === grupoNome) || {}).chave;
+
+async function gravarLotes(tx, versaoId, lotes) {
+  for (const [i, lote] of lotes.entries()) {
+    const criado = await tx.loteCardapio.create({ data: { versaoId, quantidade: lote.quantidade, posicao: i + 1 } });
+    await tx.itemLote.createMany({ data: lote.itens.map((it) => ({ loteId: criado.id, ...it })) });
+  }
+}
+
+/**
+ * Função pura: o catálogo da troca é o de sempre mais o que o pedido já tem e
+ * saiu do catálogo (preparo sem ficha, gramagem antiga), para a equipe trocar
+ * um sabor sem ser obrigada a mexer no resto.
+ */
+function completarCatalogo(cat, lotes) {
+  const grupos = cat.map((g) => ({ ...g, gramagens: [...g.gramagens], familias: g.familias.map((f) => ({ ...f, opcoes: [...f.opcoes] })) }));
+  const temNoCatalogo = new Set(grupos.flatMap((g) => g.familias.flatMap((f) => f.opcoes.map((o) => o.id))));
+  for (const lote of lotes) {
+    for (const it of lote.itens) {
+      const chave = chaveDoItem(it.grupoNome);
+      if (!chave) continue;
+      let g = grupos.find((x) => x.chave === chave);
+      if (!g) {
+        const def = GRUPOS.find((x) => x.chave === chave);
+        g = { chave, titulo: def.titulo, obrigatorio: def.obrigatorio, gramagens: [...def.gramagens], padrao: def.padrao, familias: [] };
+        grupos.splice(GRUPOS.findIndex((x) => x.chave === chave), 0, g);
+      }
+      if (!g.gramagens.includes(it.gramagem)) g.gramagens = [...g.gramagens, it.gramagem].sort((a, b) => a - b);
+      if (temNoCatalogo.has(it.preparoId)) continue;
+      let fam = g.familias.find((f) => f.nome === 'Do pedido');
+      if (!fam) { fam = { nome: 'Do pedido', opcoes: [] }; g.familias.push(fam); }
+      fam.opcoes.push({ id: it.preparoId, nome: it.preparo.nome });
+      temNoCatalogo.add(it.preparoId);
+    }
+  }
+  return grupos;
+}
+
+async function cardapioDoPedido(pedidoId) {
+  const pedido = await prisma.pedidoDieta.findUnique({
+    where: { id: String(pedidoId || '') },
+    include: {
+      cliente: { select: { nome: true } },
+      versoes: {
+        where: { ativo: true }, orderBy: { numero: 'desc' }, take: 1,
+        include: { lotes: { orderBy: ORDEM_DOS_LOTES, include: { itens: { include: { preparo: { select: { nome: true } } } } } } },
+      },
+    },
+  });
+  if (!pedido) throw erro(404, 'Pedido não encontrado.');
+  if (!STATUS_QUE_ACEITAM_TROCA.includes(pedido.status)) throw erro(400, 'Este pedido já foi encerrado e não aceita troca.');
+  const lotes = pedido.versoes[0]?.lotes || [];
+  if (!lotes.length) throw erro(400, 'Este pedido ainda não tem cardápio montado.');
+  const grupos = completarCatalogo(await catalogo(), lotes);
+  const codigos = ((await listar()).find((l) => l.pedido?.id === pedido.id)?.pedido.pratos || []).map((p) => p.codigo || null);
+  return {
+    pedidoId: pedido.id,
+    cliente: pedido.cliente.nome,
+    totalPratos: lotes.reduce((s, l) => s + l.quantidade, 0),
+    tipoRefeicao: pedido.tipoRefeicao,
+    situacao: 'aberto',
+    emProducao: pedido.status === 'EM_PRODUCAO',
+    observacoes: pedido.observacoes || '',
+    grupos,
+    sugestao: await sugestao(grupos),
+    pratos: lotes.map((l, i) => ({
+      quantidade: l.quantidade,
+      codigo: codigos[i] || null,
+      itens: [...l.itens]
+        .sort((a, b) => ORDEM_GRUPOS.indexOf(a.grupoNome) - ORDEM_GRUPOS.indexOf(b.grupoNome))
+        .map((it) => ({ chave: chaveDoItem(it.grupoNome), preparoId: it.preparoId, nome: it.preparo.nome, gramagem: it.gramagem })),
+    })),
+  };
+}
+
+/**
+ * Grava a troca como uma versão nova do cardápio (a anterior fica guardada).
+ * Se o pedido já foi confirmado, o somatório da fábrica é refeito na hora: a aba
+ * Dietas personalizadas do MealControl lê dele até a produção juntar o pedido.
+ */
+async function trocarPratos(pedidoId, { pratos, observacoes }) {
+  const atual = await cardapioDoPedido(pedidoId);
+  const lotes = validarPratos(pratos, atual.grupos, atual.totalPratos, { exigirObrigatorio: false });
+  await prisma.$transaction(async (tx) => {
+    const ultima = await tx.cardapioVersao.findFirst({ where: { pedidoId: atual.pedidoId }, orderBy: { numero: 'desc' } });
+    await tx.cardapioVersao.updateMany({ where: { pedidoId: atual.pedidoId }, data: { ativo: false } });
+    const versao = await tx.cardapioVersao.create({ data: { pedidoId: atual.pedidoId, numero: (ultima?.numero || 0) + 1, ativo: true } });
+    await gravarLotes(tx, versao.id, lotes);
+    if (observacoes !== undefined)
+      await tx.pedidoDieta.update({ where: { id: atual.pedidoId }, data: { observacoes: String(observacoes || '').trim().slice(0, 1000) || null } });
+  });
+  if (atual.emProducao) await ordemProducaoService.recalcularOrdem(atual.pedidoId);
+  return { ok: true, emProducao: atual.emProducao };
+}
+
 // ── Lado do cliente (público) ────────────────────────────────────────────────
 const primeiroNome = (nome) => String(nome || '').trim().split(/\s+/)[0] || '';
 
@@ -408,10 +576,7 @@ async function enviar(token, { pratos, observacoes }) {
       },
     });
     const versao = await tx.cardapioVersao.create({ data: { pedidoId: novo.id, numero: 1, ativo: true } });
-    for (const lote of lotes) {
-      const criado = await tx.loteCardapio.create({ data: { versaoId: versao.id, quantidade: lote.quantidade } });
-      await tx.itemLote.createMany({ data: lote.itens.map((i) => ({ loteId: criado.id, ...i })) });
-    }
+    await gravarLotes(tx, versao.id, lotes);
     await tx.linkPedido.update({ where: { id: link.id }, data: { pedidoId: novo.id } });
     return novo;
   });
@@ -421,6 +586,7 @@ async function enviar(token, { pratos, observacoes }) {
 module.exports = {
   GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS,
   catalogo, montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
-  confirmarPedido, entregarPedido,
+  custoDoPrato, codigosDosPedidos, completarCatalogo,
+  confirmarPedido, entregarPedido, cardapioDoPedido, trocarPratos,
   criar, listar, cancelar, confirmar, entregar, abrir, enviar,
 };

@@ -142,6 +142,8 @@ export const linksApi = {
   entregar:  (id)       => api.post(`/links/${id}/entregar`),
   confirmarPedido: (pedidoId, data) => api.post(`/links/pedido/${pedidoId}/confirmar`, data),
   entregarPedido:  (pedidoId)       => api.post(`/links/pedido/${pedidoId}/entregar`),
+  cardapio:        (pedidoId)       => api.get(`/links/pedido/${pedidoId}/cardapio`),
+  trocarCardapio:  (pedidoId, data) => api.put(`/links/pedido/${pedidoId}/cardapio`, data),
 };
 
 // Link do cliente (público, sem login)

@@ -65,6 +65,8 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/portal" element={<PortalPage />} />
             <Route path="/monte/:token" element={<MonteCardapioPage />} />
+            {/* Troca de sabores: a mesma tela de montar, aberta pela equipe com o cardápio atual do pedido */}
+            <Route path="/trocar/:pedidoId" element={<PrivateRoute><MonteCardapioPage /></PrivateRoute>} />
 
             {/* Rotas protegidas */}
             <Route
