@@ -84,6 +84,59 @@ function montarPlano({ receitas, categorias, itensFicha, custos, preparos }) {
   return { atualizacoes, relatorio: { fichaSumiu, fichaVazia, semVinculo, novasNoMealControl } };
 }
 
+/**
+ * Função pura: custo da embalagem de UM prato do pedido personalizado.
+ * Talison (14/12/2026): "é o mesmo material da loja, pode estipular a embalagem
+ * D100. Para precificar tudo igual." Então vale o conjunto que a precificação da
+ * LOJA usa junto com a D100 (D100 + selo + etiqueta): entre os pratos da loja que
+ * levam D100, o conjunto mais comum. Custo de cada item = preço de compra ÷
+ * quantidade do pacote × quantidade usada, a mesma conta do MealControl.
+ * Devolve null se a D100 não existir ou se o MealControl não mostrar preço.
+ */
+function embalagemPadrao({ inputs = [], pricings = [], pricingPackagings = [], channels = [] }, codigo = 'D100') {
+  const alvo = new RegExp(`(^|[^a-z0-9])${codigo.replace(/(\d+)/, '[\\s-]?$1')}($|[^0-9])`, 'i');
+  const porId = new Map(inputs.map((i) => [Number(i.id), i]));
+  const ehAlvo = (id) => alvo.test(String(porId.get(Number(id))?.name || ''));
+  if (!inputs.some((i) => alvo.test(String(i.name || '')))) return null;
+
+  const loja = new Set(channels.filter((c) => /loja/i.test(c.name || '')).map((c) => Number(c.id)));
+  const linhasPor = new Map();
+  for (const pp of pricingPackagings) {
+    const k = Number(pp.pricing_id);
+    if (!linhasPor.has(k)) linhasPor.set(k, []);
+    linhasPor.get(k).push(pp);
+  }
+  const conjuntos = (filtro) => {
+    const cont = new Map();
+    for (const pr of pricings) {
+      if (!filtro(pr)) continue;
+      const linhas = linhasPor.get(Number(pr.id)) || [];
+      if (!linhas.some((l) => ehAlvo(l.input_id))) continue;
+      const ass = linhas.map((l) => `${Number(l.input_id)}:${Number(l.qty) || 0}`).sort().join('|');
+      const c = cont.get(ass) || { n: 0, linhas };
+      c.n++;
+      cont.set(ass, c);
+    }
+    return [...cont.values()].sort((a, b) => b.n - a.n);
+  };
+  let achados = conjuntos((pr) => loja.has(Number(pr.channel_id)));
+  if (!achados.length) achados = conjuntos(() => true);
+  const linhas = achados.length ? achados[0].linhas
+    : [{ input_id: inputs.find((i) => alvo.test(String(i.name || ''))).id, qty: 1 }];
+
+  let semPreco = false;
+  const itens = linhas.map((l) => {
+    const inp = porId.get(Number(l.input_id));
+    const preco = inp?.purchase_cost;
+    if (preco == null) semPreco = true;
+    const custo = (Number(preco) || 0) / (Number(inp?.pack_qty) || 1) * (Number(l.qty) || 0);
+    return { nome: inp?.name || '(item excluído)', qtd: Number(l.qty) || 0, custo: Math.round(custo * 10000) / 10000 };
+  });
+  if (semPreco) return null;
+  const total = Math.round(itens.reduce((s, i) => s + i.custo, 0) * 100) / 100;
+  return { codigo, total, itens, pratosDaLoja: achados[0]?.n || 0 };
+}
+
 let ultimo = null;      // último relatório (memória; o que importa está gravado nos preparos)
 let rodando = null;
 
@@ -109,6 +162,22 @@ async function sincronizar() {
     });
 
     const { atualizacoes, relatorio } = montarPlano({ receitas, categorias, itensFicha, custos, preparos });
+
+    // Embalagem padrão do pedido personalizado (D100 + selo + etiqueta da loja).
+    // Falha aqui não derruba a sincronização das fichas.
+    let embalagem = null;
+    try {
+      const [inputs, pricings, pricingPackagings, channels] = await Promise.all([
+        mc.get('/api/inputs'), mc.get('/api/pricings'), mc.get('/api/pricing_packagings'), mc.get('/api/channels'),
+      ]);
+      embalagem = embalagemPadrao({ inputs, pricings, pricingPackagings, channels });
+      if (embalagem) {
+        const valor = { ...embalagem, em: new Date().toISOString() };
+        await prisma.ajuste.upsert({ where: { chave: 'embalagem_padrao' }, create: { chave: 'embalagem_padrao', valor }, update: { valor } });
+      }
+    } catch (e) {
+      console.error('[mealcontrol-sync] embalagem padrão:', e.message);
+    }
     const agora = new Date();
     await prisma.$transaction(
       atualizacoes.map((a) => prisma.preparoAlimento.update({ where: { id: a.id }, data: { ...a.data, mcSyncAt: agora } })),
@@ -120,6 +189,7 @@ async function sincronizar() {
       duracaoMs: Date.now() - inicio,
       receitasNoMealControl: receitas.length,
       preparosAtualizados: atualizacoes.length,
+      embalagemPadrao: embalagem,
       ...relatorio,
     };
     return ultimo;
@@ -145,4 +215,4 @@ function agendar() {
   setInterval(rodar, 6 * 60 * 60 * 1000).unref();
 }
 
-module.exports = { sincronizar, ultimoRelatorio, agendar, montarPlano, custoPorKg, CATEGORIAS_BASE };
+module.exports = { sincronizar, ultimoRelatorio, agendar, montarPlano, custoPorKg, embalagemPadrao, CATEGORIAS_BASE };

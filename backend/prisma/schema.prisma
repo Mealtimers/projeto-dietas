@@ -299,3 +299,11 @@ model LinkPedido {
 
   @@index([clienteId])
 }
+
+// Parâmetros que vêm de outro sistema e valem para todo pedido (14/12/2026).
+// Ex.: "embalagem_padrao" = custo da embalagem D100 + selo + etiqueta da loja, lido do MealControl.
+model Ajuste {
+  chave        String   @id
+  valor        Json
+  atualizadoEm DateTime @updatedAt
+}
