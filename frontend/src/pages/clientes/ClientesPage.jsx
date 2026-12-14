@@ -58,7 +58,7 @@ export default function ClientesPage() {
     if (!q) return clientes;
     return clientes.filter((c) =>
       c.nome.toLowerCase().includes(q) ||
-      c.email.toLowerCase().includes(q) ||
+      (c.email || "").toLowerCase().includes(q) ||
       (c.telefone || '').toLowerCase().includes(q)
     );
   }, [clientes, busca]);

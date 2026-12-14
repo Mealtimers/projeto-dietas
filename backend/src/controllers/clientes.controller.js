@@ -41,9 +41,10 @@ const buscarPorId = async (req, res, next) => {
 
 const criar = async (req, res, next) => {
   try {
-    const { nome, email, telefone, observacoes } = req.body;
-    if (!nome || !email || !telefone) {
-      return res.status(400).json({ error: 'Nome completo, email e telefone são obrigatórios.' });
+    const { nome, telefone, observacoes } = req.body;
+    const email = String(req.body.email || '').trim().toLowerCase() || null; // opcional
+    if (!nome || !telefone) {
+      return res.status(400).json({ error: 'Nome completo e telefone são obrigatórios.' });
     }
     const cliente = await prisma.cliente.create({
       data: { nome, email, telefone, observacoes },
@@ -58,7 +59,9 @@ const criar = async (req, res, next) => {
 const atualizar = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { nome, email, telefone, observacoes } = req.body;
+    const { nome, telefone, observacoes } = req.body;
+    // vazio apaga o e-mail; ausente deixa como está
+    const email = req.body.email === undefined ? undefined : (String(req.body.email || '').trim().toLowerCase() || null);
     if (!nome || !telefone) {
       return res.status(400).json({ error: 'Nome completo e telefone são obrigatórios.' });
     }

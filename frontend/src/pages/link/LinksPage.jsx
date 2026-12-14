@@ -105,7 +105,7 @@ export default function LinksPage() {
     (!form.novo && !form.clienteId) ? 'Escolha o cliente.'
     : (form.novo && form.nome.trim().length < 3) ? 'Digite o nome do cliente.'
     : (form.novo && form.telefone.replace(/\D/g, '').length < 10) ? 'Digite o WhatsApp com DDD.'
-    : (form.novo && !/^\S+@\S+\.\S+$/.test(form.email.trim())) ? 'Digite o e-mail do cliente.'
+    : (form.novo && form.email.trim() && !/^\S+@\S+\.\S+$/.test(form.email.trim())) ? 'Confira o e-mail ou deixe em branco.'
     : (!Number.isInteger(total) || total < regras.minPratos || total > regras.maxPratos) ? `A quantidade vai de ${regras.minPratos} a ${regras.maxPratos} pratos.`
     : '';
 
@@ -199,7 +199,7 @@ export default function LinksPage() {
                     <input id="pd-fone" inputMode="tel" value={form.telefone} onChange={set('telefone')} placeholder="53 99999-0000" />
                   </div>
                   <div className="nv-field">
-                    <label htmlFor="pd-email">E-mail</label>
+                    <label htmlFor="pd-email">E-mail <span className="nv-hint">opcional</span></label>
                     <input id="pd-email" inputMode="email" value={form.email} onChange={set('email')} />
                   </div>
                 </>

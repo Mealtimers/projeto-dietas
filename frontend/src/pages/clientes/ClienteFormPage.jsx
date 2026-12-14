@@ -43,8 +43,8 @@ export default function ClienteFormPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
-    if (!form.nome.trim() || !form.email.trim() || !form.telefone.trim()) {
-      setError('Nome completo, email e telefone são obrigatórios.');
+    if (!form.nome.trim() || !form.telefone.trim()) {
+      setError('Nome completo e telefone são obrigatórios.');
       return;
     }
     setSaving(true);
@@ -89,7 +89,7 @@ export default function ClienteFormPage() {
                 />
               </div>
               <div className="form-group">
-                <label className="form-label required">Email</label>
+                <label className="form-label">Email (opcional)</label>
                 <input
                   type="email"
                   name="email"
@@ -97,7 +97,6 @@ export default function ClienteFormPage() {
                   value={form.email}
                   onChange={handleChange}
                   placeholder="email@exemplo.com"
-                  required
                 />
               </div>
               <div className="form-group">

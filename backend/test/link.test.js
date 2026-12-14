@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://x:x@localhost:5432/x';
-const { montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha, custoDoPrato, codigosDosPedidos, completarCatalogo } = require('../src/services/linkPedido.service');
+const { montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha, custoDoPrato, codigosDosPedidos, completarCatalogo, mesmoTelefone } = require('../src/services/linkPedido.service');
 
 const prep = (id, nome, alimento, grupo, cat) => ({ id, nome, mcCategoria: cat, alimento: { nome: alimento, grupo: { nome: grupo } } });
 const preparos = [
@@ -154,4 +154,23 @@ test('troca: o que o pedido já tem e saiu do catálogo continua escolhível, co
   // e a troca valida contra esse catálogo, sem exigir proteína em combinação antiga
   const ok = validarPratos([{ quantidade: 5, itens: [{ preparoId: 'velho', gramagem: 110 }] }], g, 5, { exigirObrigatorio: false });
   assert.equal(ok[0].itens[0].grupoNome, 'Proteína');
+});
+
+test('cliente novo: e-mail opcional, mas se vier tem que ser válido', () => {
+  assert.equal(validarClienteNovo({ nome: 'Tiago Roteiro', telefone: '53 99999-0001' }).email, null);
+  assert.throws(() => validarClienteNovo({ nome: 'Tiago Roteiro', telefone: '53 99999-0001', email: 'tiago@' }), /e-mail/);
+});
+
+test('mesmo WhatsApp com ou sem 55 e com ou sem o 9 da frente; DDD diferente não é o mesmo', () => {
+  assert.equal(mesmoTelefone('(53) 99999-0001', '5553999990001'), true);
+  assert.equal(mesmoTelefone('53 9999-0001', '53 99999-0001'), true);
+  assert.equal(mesmoTelefone('55 99999-0001', '53 99999-0001'), false);
+  assert.equal(mesmoTelefone('', '53 99999-0001'), false);
+});
+
+test('CRM: o que vai para a ficha em cada passo (valor só na confirmação)', () => {
+  const { dadosDoPasso } = require('../src/services/crmPedido.service');
+  const pedido = { id: 'P1', totalPratos: 10, tipoRefeicao: 'JANTAR', valorTotal: 320, cliente: { crmLeadId: 'L1' } };
+  assert.deepEqual(dadosDoPasso(pedido, 'confirmado'), { leadId: 'L1', evento: 'confirmado', pedidoId: 'P1', pratos: 10, refeicao: 'jantar', valor: 320 });
+  assert.equal(dadosDoPasso(pedido, 'entregue').valor, null);
 });

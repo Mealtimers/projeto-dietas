@@ -5,6 +5,7 @@ const express = require('express');
 const router  = express.Router();
 const links   = require('../services/linkPedido.service');
 const crmVinculo = require('../services/crmVinculo.service');
+const crmPedido  = require('../services/crmPedido.service');
 
 // Erro de regra (status 4xx) volta com a frase; o resto segue para o tratador geral.
 const responder = (fn) => async (req, res, next) => {
@@ -23,14 +24,30 @@ router.post('/', responder(async (req, res) => {
 }));
 
 // Passos 3 e 4 pelo código do pedido: servem para pedido de link e para pedido das telas antigas.
-router.post('/pedido/:pedidoId/confirmar', responder(async (req, res) => res.json(await links.confirmarPedido(req.params.pedidoId, req.body || {}))));
-router.post('/pedido/:pedidoId/entregar',  responder(async (req, res) => res.json(await links.entregarPedido(req.params.pedidoId))));
+// Confirmado e entregue também viram uma linha na ficha do cliente no CRM (sem segurar a tela).
+router.post('/pedido/:pedidoId/confirmar', responder(async (req, res) => {
+  const r = await links.confirmarPedido(req.params.pedidoId, req.body || {});
+  crmPedido.registrarEmSegundoPlano(r.pedidoId, 'confirmado');
+  res.json(r);
+}));
+router.post('/pedido/:pedidoId/entregar', responder(async (req, res) => {
+  const r = await links.entregarPedido(req.params.pedidoId);
+  crmPedido.registrarEmSegundoPlano(req.params.pedidoId, 'entregue');
+  res.json(r);
+}));
 // Troca de sabores: abre o cardápio atual do pedido na tela de montar e grava a troca.
 router.get('/pedido/:pedidoId/cardapio', responder(async (req, res) => res.json(await links.cardapioDoPedido(req.params.pedidoId))));
 router.put('/pedido/:pedidoId/cardapio', responder(async (req, res) => res.json(await links.trocarPratos(req.params.pedidoId, req.body || {}))));
 
 router.delete('/:id', responder(async (req, res) => { await links.cancelar(req.params.id); res.status(204).send(); }));
-router.post('/:id/confirmar', responder(async (req, res) => res.json(await links.confirmar(req.params.id, req.body || {}))));
-router.post('/:id/entregar',  responder(async (req, res) => res.json(await links.entregar(req.params.id))));
+router.post('/:id/confirmar', responder(async (req, res) => {
+  const r = await links.confirmar(req.params.id, req.body || {});
+  crmPedido.registrarEmSegundoPlano(r.pedidoId, 'confirmado');
+  res.json(r);
+}));
+router.post('/:id/entregar', responder(async (req, res) => {
+  const r = await links.entregar(req.params.id);
+  res.json(r);
+}));
 
 module.exports = router;

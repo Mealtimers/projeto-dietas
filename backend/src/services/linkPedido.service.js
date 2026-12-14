@@ -148,8 +148,28 @@ function validarClienteNovo(c) {
   const email = String(c?.email || '').trim().toLowerCase();
   if (nome.length < 3) throw erro(400, 'Digite o nome do cliente.');
   if (telefone.length < 10 || telefone.length > 13) throw erro(400, 'Digite o WhatsApp com DDD.');
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw erro(400, 'Digite um e-mail válido.');
-  return { nome: nome.slice(0, 120), telefone, email: email.slice(0, 160) };
+  // e-mail é opcional; se vier, tem que ser válido
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw erro(400, 'Confira o e-mail digitado ou deixe em branco.');
+  return { nome: nome.slice(0, 120), telefone, email: email ? email.slice(0, 160) : null };
+}
+
+/** Função pura: mesmo número, com ou sem 55 e com ou sem o 9 da frente (só os 8 últimos dígitos e o DDD). */
+function mesmoTelefone(a, b) {
+  const n = (x) => String(x || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+  const x = n(a), y = n(b);
+  if (x.length < 10 || y.length < 10) return false;
+  return x.slice(0, 2) === y.slice(0, 2) && x.slice(-8) === y.slice(-8);
+}
+
+/** Evita cliente em dobro: procura pelo e-mail (se houver) e pelo WhatsApp. */
+async function clienteComMesmoContato({ email, telefone }) {
+  if (email) {
+    const c = await prisma.cliente.findUnique({ where: { email }, select: { nome: true } });
+    if (c) return { nome: c.nome, via: 'e-mail' };
+  }
+  const comFone = await prisma.cliente.findMany({ where: { telefone: { not: null } }, select: { nome: true, telefone: true } });
+  const c = comFone.find((x) => mesmoTelefone(x.telefone, telefone));
+  return c ? { nome: c.nome, via: 'WhatsApp' } : null;
 }
 
 async function criar({ clienteId, novoCliente, totalPratos, tipoRefeicao, validadeDias, recado, criadoPor }) {
@@ -159,8 +179,8 @@ async function criar({ clienteId, novoCliente, totalPratos, tipoRefeicao, valida
     throw erro(400, `A quantidade de pratos precisa ficar entre ${MIN_PRATOS} e ${MAX_PRATOS}.`);
   if (!clienteId) {
     const dados = validarClienteNovo(novoCliente);
-    const jaExiste = await prisma.cliente.findUnique({ where: { email: dados.email }, select: { id: true, nome: true } });
-    if (jaExiste) throw erro(409, `Já existe cliente com este e-mail: ${jaExiste.nome}. Escolha na lista.`);
+    const jaExiste = await clienteComMesmoContato(dados);
+    if (jaExiste) throw erro(409, `Já existe cliente com este ${jaExiste.via}: ${jaExiste.nome}. Escolha na lista.`);
     clienteId = (await prisma.cliente.create({ data: dados, select: { id: true } })).id;
   }
   const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { id: true } });
@@ -586,7 +606,7 @@ async function enviar(token, { pratos, observacoes }) {
 module.exports = {
   GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS,
   catalogo, montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
-  custoDoPrato, codigosDosPedidos, completarCatalogo,
+  custoDoPrato, codigosDosPedidos, completarCatalogo, mesmoTelefone,
   confirmarPedido, entregarPedido, cardapioDoPedido, trocarPratos,
   criar, listar, cancelar, confirmar, entregar, abrir, enviar,
 };
