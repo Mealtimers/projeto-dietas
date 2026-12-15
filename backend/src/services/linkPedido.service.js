@@ -30,6 +30,7 @@ const GRUPOS = [
 const GRUPOS_DA_SUGESTAO = ['proteina', 'carboidrato', 'leguminosa', 'legume'];
 const MAX_SUGESTAO_POR_GRUPO = 8;
 const MIN_PRATOS = 5;
+const GRAMAGEM_LIVRE = { min: 10, max: 500 };
 const MAX_PRATOS = 200;
 const VALIDADE_PADRAO_DIAS = 7;
 const CATEGORIAS_BASE = new Set(['proteinas', 'carboidratos', 'legumes', 'molhos']);
@@ -103,7 +104,7 @@ async function sugestao(cat) {
  * combinada. Devolve os lotes prontos para gravar ou lança erro 400 com a frase
  * que o cliente lê.
  */
-function validarPratos(pratos, cat, totalPratos, { exigirObrigatorio = true } = {}) {
+function validarPratos(pratos, cat, totalPratos, { exigirObrigatorio = true, gramagemLivre = false } = {}) {
   if (!Array.isArray(pratos) || pratos.length === 0) throw erro(400, 'Monte ao menos um prato.');
   if (pratos.length > 60) throw erro(400, 'Combinações demais num pedido só.');
 
@@ -128,7 +129,13 @@ function validarPratos(pratos, cat, totalPratos, { exigirObrigatorio = true } = 
       if (vistos.has(def.chave)) throw erro(400, `Prato ${n}: escolha só um item de ${def.titulo.toLowerCase()}.`);
       vistos.add(def.chave);
       const gramagem = Number(it?.gramagem);
-      if (!def.gramagens.includes(gramagem)) throw erro(400, `Prato ${n}: gramagem de ${def.titulo.toLowerCase()} fora das opções.`);
+      // Cardápio pronto (dieta do cliente) traz a gramagem da dieta: vale qualquer número inteiro razoável.
+      const gramagemOk = gramagemLivre
+        ? Number.isInteger(gramagem) && (def.chave === 'molho' ? gramagem >= 0 : gramagem >= GRAMAGEM_LIVRE.min) && gramagem <= GRAMAGEM_LIVRE.max
+        : def.gramagens.includes(gramagem);
+      if (!gramagemOk) throw erro(400, gramagemLivre
+        ? `Prato ${n}: gramagem de ${def.titulo.toLowerCase()} precisa ficar entre ${GRAMAGEM_LIVRE.min} e ${GRAMAGEM_LIVRE.max} g.`
+        : `Prato ${n}: gramagem de ${def.titulo.toLowerCase()} fora das opções.`);
       saida.push({ preparoId: String(it.preparoId), gramagem, grupoNome: def.item });
     }
     for (const g of GRUPOS) {
@@ -175,11 +182,29 @@ async function clienteComMesmoContato({ email, telefone }) {
   return c ? { nome: c.nome, via: 'WhatsApp' } : null;
 }
 
-async function criar({ clienteId, novoCliente, totalPratos, tipoRefeicao, validadeDias, recado, criadoPor }) {
+/**
+ * Função pura: quantos pratos de cada refeição. "Almoço e jantar" (15/12/2026, pedido
+ * da Thaís) vira dois pedidos, um de cada, para cada um ter o seu código (TA/TJ) e o
+ * seu custo. Cada parte precisa de ao menos 1 prato; o mínimo vale para a soma.
+ */
+function partesDoPedido({ totalPratos, tipoRefeicao, pratosAlmoco, pratosJantar }) {
+  const faixa = (n) => Number.isInteger(n) && n >= MIN_PRATOS && n <= MAX_PRATOS;
+  const msgFaixa = `A quantidade de pratos precisa ficar entre ${MIN_PRATOS} e ${MAX_PRATOS}.`;
+  if (tipoRefeicao === 'AMBOS') {
+    const a = Number(pratosAlmoco), j = Number(pratosJantar);
+    if (!Number.isInteger(a) || !Number.isInteger(j) || a < 1 || j < 1)
+      throw erro(400, 'Diga quantos pratos são de almoço e quantos de jantar.');
+    if (!faixa(a + j)) throw erro(400, `Almoço e jantar somados precisam ficar entre ${MIN_PRATOS} e ${MAX_PRATOS} pratos.`);
+    return [{ tipoRefeicao: 'ALMOCO', totalPratos: a }, { tipoRefeicao: 'JANTAR', totalPratos: j }];
+  }
   const total = Number(totalPratos);
+  if (!faixa(total)) throw erro(400, msgFaixa);
+  return [{ tipoRefeicao: tipoRefeicao === 'JANTAR' ? 'JANTAR' : 'ALMOCO', totalPratos: total }];
+}
+
+async function criar({ clienteId, novoCliente, totalPratos, tipoRefeicao, pratosAlmoco, pratosJantar, validadeDias, recado, criadoPor }) {
   if (!clienteId && !novoCliente) throw erro(400, 'Escolha o cliente.');
-  if (!Number.isInteger(total) || total < MIN_PRATOS || total > MAX_PRATOS)
-    throw erro(400, `A quantidade de pratos precisa ficar entre ${MIN_PRATOS} e ${MAX_PRATOS}.`);
+  const partes = partesDoPedido({ totalPratos, tipoRefeicao, pratosAlmoco, pratosJantar });
   if (!clienteId) {
     const dados = validarClienteNovo(novoCliente);
     const jaExiste = await clienteComMesmoContato(dados);
@@ -189,19 +214,22 @@ async function criar({ clienteId, novoCliente, totalPratos, tipoRefeicao, valida
   const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { id: true } });
   if (!cliente) throw erro(404, 'Cliente não encontrado.');
   const dias = Math.min(Math.max(Number(validadeDias) || VALIDADE_PADRAO_DIAS, 1), 30);
+  const expiraEm = new Date(Date.now() + dias * 24 * 60 * 60 * 1000);
 
-  return prisma.linkPedido.create({
+  const criados = await prisma.$transaction(partes.map((parte) => prisma.linkPedido.create({
     data: {
       token: crypto.randomBytes(16).toString('hex'),
       clienteId,
-      totalPratos: total,
-      tipoRefeicao: tipoRefeicao === 'JANTAR' ? 'JANTAR' : 'ALMOCO',
+      totalPratos: parte.totalPratos,
+      tipoRefeicao: parte.tipoRefeicao,
       recado: recado ? String(recado).trim().slice(0, 300) || null : null,
-      expiraEm: new Date(Date.now() + dias * 24 * 60 * 60 * 1000),
+      expiraEm,
       criadoPor: criadoPor || null,
     },
     include: { cliente: { select: { id: true, nome: true, telefone: true } } },
-  });
+  })));
+  // Um pedido: devolve o link, como antes. Almoço e jantar: o primeiro, com os dois em "links".
+  return { ...criados[0], links: criados };
 }
 
 /** Função pura: em que passo o link está. */
@@ -594,13 +622,14 @@ async function abrir(token, { equipe = false } = {}) {
   return { ...base, situacao: 'aberto', expiraEm: link.expiraEm, grupos, sugestao: await sugestao(grupos) };
 }
 
-async function enviar(token, { pratos, observacoes }) {
+// opcoes só vem de dentro do sistema (cardápio pronto); a rota pública passa só os dois primeiros.
+async function enviar(token, { pratos, observacoes }, opcoes = {}) {
   const link = await prisma.linkPedido.findUnique({ where: { token: String(token || '') } });
   if (!link) throw erro(404, 'Link não encontrado. Peça um novo para quem te atendeu.');
   if (link.pedidoId) throw erro(409, 'Este pedido já foi enviado.');
   if (link.expiraEm < new Date()) throw erro(410, 'Este link venceu. Peça um novo para quem te atendeu.');
 
-  const lotes = validarPratos(pratos, await catalogo(), link.totalPratos);
+  const lotes = validarPratos(pratos, await catalogo(), link.totalPratos, opcoes);
   const obs = String(observacoes || '').trim().slice(0, 1000);
 
   const pedido = await prisma.$transaction(async (tx) => {
@@ -628,8 +657,8 @@ async function enviar(token, { pratos, observacoes }) {
 }
 
 module.exports = {
-  GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS,
-  catalogo, montarCatalogo, ordemDaSugestao, validarPratos, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
+  GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS, GRAMAGEM_LIVRE, ORDEM_GRUPOS,
+  catalogo, montarCatalogo, ordemDaSugestao, validarPratos, partesDoPedido, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
   custoDoPrato, custoComEmbalagem, codigosDosPedidos, completarCatalogo, mesmoTelefone,
   confirmarPedido, entregarPedido, cardapioDoPedido, trocarPratos,
   criar, listar, cancelar, confirmar, entregar, abrir, enviar,

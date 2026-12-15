@@ -24,6 +24,16 @@ router.post('/', responder(async (req, res) => {
   res.status(201).json(link);
 }));
 
+// Cardápio pronto: lê texto/foto (nada gravado), traz o último do cliente e cria o pedido já montado.
+const pronto = require('../services/cardapioPronto.service');
+router.post('/cardapio-pronto/ler', express.json({ limit: '20mb' }), responder(async (req, res) => res.json(await pronto.ler(req.body || {}))));
+router.get('/cardapio-pronto/ultimo/:clienteId', responder(async (req, res) => res.json(await pronto.ultimoDoCliente(req.params.clienteId))));
+router.post('/cardapio-pronto', responder(async (req, res) => {
+  const r = await pronto.criarPronto({ ...(req.body || {}), criadoPor: req.user?.usuario || null });
+  if (r.cliente?.id) crmVinculo.vincularEmSegundoPlano(r.cliente.id);
+  res.status(201).json(r);
+}));
+
 // Passos 3 e 4 pelo código do pedido: servem para pedido de link e para pedido das telas antigas.
 // Confirmado e entregue também viram uma linha na ficha do cliente no CRM (sem segurar a tela).
 router.post('/pedido/:pedidoId/confirmar', responder(async (req, res) => {

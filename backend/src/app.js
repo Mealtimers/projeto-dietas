@@ -55,7 +55,10 @@ console.log('Frontend dist path:', frontendDist, '| exists:', fs.existsSync(path
 
 app.use(express.static(frontendDist));
 
-app.use(express.json({ limit: '1mb' }));
+// Foto do cardápio pronto vem em base64: essa rota lê o corpo maior por conta
+// própria, depois do login (links.routes.js), e não passa pelo limite de 1 MB.
+const jsonPadrao = express.json({ limit: '1mb' });
+app.use((req, res, next) => (req.path === '/api/links/cardapio-pronto/ler' ? next() : jsonPadrao(req, res, next)));
 
 // Rate limiter global — 2000 req / 15 min por IP (apenas rotas /api)
 app.use('/api', rateLimit({

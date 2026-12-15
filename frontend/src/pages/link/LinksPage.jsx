@@ -34,16 +34,29 @@ const REFEICAO = { ALMOCO: 'almoço', JANTAR: 'jantar' };
 const brl  = (v) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0);
 const data = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '');
 const urlDoLink = (token) => `${window.location.origin}/monte/${token}`;
-const FORM_VAZIO = { clienteId: '', novo: false, nome: '', telefone: '', email: '', totalPratos: '20', tipoRefeicao: 'ALMOCO' };
+const FORM_VAZIO = { clienteId: '', novo: false, nome: '', telefone: '', email: '', totalPratos: '20', tipoRefeicao: 'ALMOCO', pratosAlmoco: '10', pratosJantar: '10' };
 
-function mensagemWhats(l) {
+// Almoço e jantar nascem juntos como dois pedidos: o par é o outro link do mesmo
+// cliente, da outra refeição, criado no mesmo instante e ainda esperando o cardápio.
+function parDoLink(l, linhas) {
+  if (!l.token) return null;
+  return linhas.find((o) => o.id !== l.id && o.token && o.cliente?.id === l.cliente?.id
+    && o.tipoRefeicao !== l.tipoRefeicao && ['enviado', 'aberto'].includes(o.etapa)
+    && Math.abs(new Date(o.createdAt) - new Date(l.createdAt)) < 10000) || null;
+}
+function mensagemWhats(l, linhas = []) {
   const nome = (l.cliente?.nome || '').trim().split(/\s+/)[0];
+  const par = parDoLink(l, linhas);
+  if (par) {
+    const [a, j] = l.tipoRefeicao === 'JANTAR' ? [par, l] : [l, par];
+    return `Oi${nome ? `, ${nome}` : ''}! Aqui estão os links para montar o teu cardápio.\nAlmoço, ${a.totalPratos} pratos: ${urlDoLink(a.token)}\nJantar, ${j.totalPratos} pratos: ${urlDoLink(j.token)}`;
+  }
   return `Oi${nome ? `, ${nome}` : ''}! Aqui está o link para montar o teu cardápio de ${l.totalPratos} pratos: ${urlDoLink(l.token)}`;
 }
-function hrefWhats(l) {
+function hrefWhats(l, linhas) {
   const fone = String(l.cliente?.telefone || '').replace(/\D/g, '');
   if (fone.length < 10) return null;
-  return `https://wa.me/${fone.startsWith('55') ? fone : `55${fone}`}?text=${encodeURIComponent(mensagemWhats(l))}`;
+  return `https://wa.me/${fone.startsWith('55') ? fone : `55${fone}`}?text=${encodeURIComponent(mensagemWhats(l, linhas))}`;
 }
 
 export default function LinksPage() {
@@ -100,13 +113,15 @@ export default function LinksPage() {
   // Só o primeiro pedido a confirmar já vem aberto; os outros abrem com um clique.
   const primeiroAConfirmar = filtradas.find((l) => l.etapa === 'recebido')?.id;
 
-  const total = Number(form.totalPratos);
+  const ambos = form.tipoRefeicao === 'AMBOS';
+  const total = ambos ? Number(form.pratosAlmoco) + Number(form.pratosJantar) : Number(form.totalPratos);
   const porqueNaoCria =
     (!form.novo && !form.clienteId) ? 'Escolha o cliente.'
     : (form.novo && form.nome.trim().length < 3) ? 'Digite o nome do cliente.'
     : (form.novo && form.telefone.replace(/\D/g, '').length < 10) ? 'Digite o WhatsApp com DDD.'
     : (form.novo && form.email.trim() && !/^\S+@\S+\.\S+$/.test(form.email.trim())) ? 'Confira o e-mail ou deixe em branco.'
-    : (!Number.isInteger(total) || total < regras.minPratos || total > regras.maxPratos) ? `A quantidade vai de ${regras.minPratos} a ${regras.maxPratos} pratos.`
+    : (ambos && (!(Number(form.pratosAlmoco) >= 1) || !(Number(form.pratosJantar) >= 1))) ? 'Diga quantos pratos são de almoço e quantos de jantar.'
+    : (!Number.isInteger(total) || total < regras.minPratos || total > regras.maxPratos) ? `A quantidade vai de ${regras.minPratos} a ${regras.maxPratos} pratos${ambos ? ', somando almoço e jantar' : ''}.`
     : '';
 
   const criar = async (e) => {
@@ -114,14 +129,18 @@ export default function LinksPage() {
     if (porqueNaoCria) return;
     setOcupado('criar'); setErro(null);
     try {
-      const corpo = { totalPratos: total, tipoRefeicao: form.tipoRefeicao };
+      const corpo = ambos
+        ? { tipoRefeicao: 'AMBOS', pratosAlmoco: Number(form.pratosAlmoco), pratosJantar: Number(form.pratosJantar) }
+        : { totalPratos: total, tipoRefeicao: form.tipoRefeicao };
       if (form.novo) corpo.novoCliente = { nome: form.nome, telefone: form.telefone, email: form.email };
       else corpo.clienteId = form.clienteId;
       const res = await linksApi.criar(corpo);
       await Promise.all([carregar(), form.novo ? carregarClientes() : null]);
       setCriando(false); setFiltro(null); setMostrar(POR_VEZ);
       setForm(FORM_VAZIO);
-      avisar(`Pedido de ${res.data.cliente?.nome} criado. Envie o link ou monte agora.`);
+      avisar(ambos
+        ? `Pedidos de ${res.data.cliente?.nome} criados: ${form.pratosAlmoco} de almoço e ${form.pratosJantar} de jantar. Envie os links ou monte agora.`
+        : `Pedido de ${res.data.cliente?.nome} criado. Envie o link ou monte agora.`);
     } catch (err) {
       setErro(err.response?.data?.error || 'Não consegui criar o pedido.');
     } finally { setOcupado(null); }
@@ -205,15 +224,28 @@ export default function LinksPage() {
                 </>
               )}
               <div className="nv-field">
-                <label htmlFor="pd-pratos">Pratos combinados</label>
-                <input id="pd-pratos" inputMode="numeric" value={form.totalPratos} onChange={(e) => setForm((f) => ({ ...f, totalPratos: e.target.value.replace(/\D/g, '') }))} />
-              </div>
-              <div className="nv-field">
                 <label htmlFor="pd-refeicao">Refeição</label>
                 <select id="pd-refeicao" value={form.tipoRefeicao} onChange={set('tipoRefeicao')}>
-                  <option value="ALMOCO">Almoço</option><option value="JANTAR">Jantar</option>
+                  <option value="ALMOCO">Almoço</option><option value="JANTAR">Jantar</option><option value="AMBOS">Almoço e jantar</option>
                 </select>
               </div>
+              {ambos ? (
+                <>
+                  <div className="nv-field">
+                    <label htmlFor="pd-almoco">Pratos de almoço</label>
+                    <input id="pd-almoco" inputMode="numeric" value={form.pratosAlmoco} onChange={(e) => setForm((f) => ({ ...f, pratosAlmoco: e.target.value.replace(/\D/g, '') }))} />
+                  </div>
+                  <div className="nv-field">
+                    <label htmlFor="pd-jantar">Pratos de jantar</label>
+                    <input id="pd-jantar" inputMode="numeric" value={form.pratosJantar} onChange={(e) => setForm((f) => ({ ...f, pratosJantar: e.target.value.replace(/\D/g, '') }))} />
+                  </div>
+                </>
+              ) : (
+                <div className="nv-field">
+                  <label htmlFor="pd-pratos">Pratos combinados</label>
+                  <input id="pd-pratos" inputMode="numeric" value={form.totalPratos} onChange={(e) => setForm((f) => ({ ...f, totalPratos: e.target.value.replace(/\D/g, '') }))} />
+                </div>
+              )}
             </div>
             <div className="nv-acoes" style={{ justifyContent: 'space-between' }}>
               <span className="nv-hint">
@@ -246,7 +278,7 @@ export default function LinksPage() {
           )}
           {visiveis.map((l) => {
             const [cor, rotulo] = SELO[l.etapa] || ['mute', l.etapa];
-            const whats = l.token ? hrefWhats(l) : null;
+            const whats = l.token ? hrefWhats(l, linhas) : null;
             const linkVivo = l.token && !l.pedido && l.etapa !== 'expirado';
             const expandido = aberto === l.id || (aberto === null && l.id === primeiroAConfirmar);
             const v = numero(l.id);

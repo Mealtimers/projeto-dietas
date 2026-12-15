@@ -43,6 +43,7 @@ export default function Layout() {
         {admin ? (
           <nav className="sidebar-nav">
             <NavLink to="/" end className={({ isActive }) => isActive ? 'active' : ''}>Pedidos</NavLink>
+            <NavLink to="/cardapio-pronto" className={({ isActive }) => isActive ? 'active' : ''}>Cardápio pronto</NavLink>
             <NavLink to="/clientes" className={({ isActive }) => isActive ? 'active' : ''}>Clientes</NavLink>
             <NavLink to="/base-alimentar" className={({ isActive }) => isActive ? 'active' : ''}>Base Alimentar</NavLink>
             {gerenciaAcessos && <NavLink to="/acessos" className={({ isActive }) => isActive ? 'active' : ''}>Acessos</NavLink>}
@@ -110,6 +111,9 @@ export default function Layout() {
         <nav className="bottom-nav">
           <NavLink to="/" end className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
             <span className="bottom-nav-label">Pedidos</span>
+          </NavLink>
+          <NavLink to="/cardapio-pronto" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
+            <span className="bottom-nav-label">Cardápio pronto</span>
           </NavLink>
           <NavLink to="/clientes" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
             <span className="bottom-nav-label">Clientes</span>

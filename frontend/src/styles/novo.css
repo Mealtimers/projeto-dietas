@@ -123,3 +123,22 @@
 .nav-antigas summary { list-style: none; cursor: pointer; padding: 8px 18px; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.45); }
 .nav-antigas summary::-webkit-details-marker { display: none; }
 .nav-antigas summary:hover { color: rgba(255,255,255,.8); }
+
+/* Montar por proteína (equipe): proteína | pratos | variações */
+.lk-porprot { display: grid; grid-template-columns: 1fr 72px 72px; gap: 6px 10px; align-items: center; }
+.lk-porprot input { width: 100%; padding: 8px 10px; border: 1px solid var(--nv-borda, #ddd); border-radius: 8px; font-size: 1rem; text-align: center; }
+.lk-porprot input:disabled { background: #f4f4f4; }
+
+/* Cardápio pronto: conferência dos pratos lidos */
+.cp-prato { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
+.cp-prato-topo { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.cp-prato-topo select { width: auto; }
+.cp-prato-topo .nv-btn { margin-left: auto; }
+.cp-item { display: grid; grid-template-columns: 110px minmax(0, 1fr) 90px auto; gap: 10px; align-items: center; padding: 4px 6px; border-radius: 8px; }
+.cp-item.falta { background: var(--warn-bg); }
+.cp-mini { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); font-weight: 700; }
+.nv .cp-mini input { width: 62px; text-align: center; padding: 7px 6px; }
+@media (max-width: 640px) {
+  .cp-item { grid-template-columns: minmax(0, 1fr) 90px auto; }
+  .cp-item > .nv-hint:first-child { grid-column: 1 / -1; }
+}

@@ -20,6 +20,7 @@ import PortalPage from './pages/portal/PortalPage';
 import SolicitacoesPage from './pages/solicitacoes/SolicitacoesPage';
 import SolicitacaoDetalhePage from './pages/solicitacoes/SolicitacaoDetalhePage';
 import LinksPage from './pages/link/LinksPage';
+import CardapioProntoPage from './pages/link/CardapioProntoPage';
 import MonteCardapioPage from './pages/link/MonteCardapioPage';
 import { usePerfil } from './perfil';
 
@@ -94,6 +95,7 @@ export default function App() {
               <Route path="producao" element={<ProducaoPage />} />
               <Route path="producao/:id" element={<ProducaoDetalhePage />} />
               <Route path="links" element={<LinksPage />} />
+              <Route path="cardapio-pronto" element={<CardapioProntoPage />} />
               <Route path="solicitacoes" element={<SolicitacoesPage />} />
               <Route path="solicitacoes/:id" element={<SolicitacaoDetalhePage />} />
               <Route path="*" element={<Navigate to="/" />} />

@@ -9,6 +9,7 @@ import '../../styles/novo.css';
 const REFEICAO = { ALMOCO: 'almoço', JANTAR: 'jantar' };
 const LIMITE_LISTA_DIRETA = 14; // acima disso o grupo abre por família
 const TAMANHO_DO_LOTE_SUGERIDO = 5;
+const soNumero = (v) => String(v).replace(/\D/g, '').slice(0, 3);
 const descreve = (i) => (i.gramagem > 0 ? `${i.nome} ${i.gramagem} g` : i.nome);
 // Assinatura do cardápio: diz se a troca mudou alguma coisa (não deixa salvar o que está igual).
 const assinar = (pratos, obs) => JSON.stringify([pratos.map((p) => [p.quantidade, p.itens.map((i) => [i.preparoId, i.gramagem])]), (obs || '').trim()]);
@@ -46,6 +47,7 @@ export default function MonteCardapioPage() {
   const [recusados, setRecusados] = useState([]);      // proteínas que o cliente tirou: a sugestão não traz de volta
   const [editando, setEditando] = useState(null);      // id do prato que está sendo trocado
   const [original, setOriginal] = useState('');        // troca: como o cardápio estava, para saber se algo mudou
+  const [porProteina, setPorProteina] = useState({});  // família da proteína -> { pratos, variacoes } (equipe)
 
   useEffect(() => {
     const carregar = troca ? linksApi.cardapio(pedidoId) : linkPublicoApi.abrir(token, equipe);
@@ -161,6 +163,67 @@ export default function MonteCardapioPage() {
     } finally {
       setEnviando(false);
     }
+  };
+
+  // Montar por proteína (15/12/2026, pedido da Thaís): a equipe diz quantos pratos de
+  // cada proteína e em quantas variações; cada variação leva um preparo diferente da
+  // família (os que mais saem primeiro) e acompanhamentos que vão girando.
+  const familiasProteina = grupos.find((g) => g.chave === 'proteina')?.familias.filter((f) => f.nome !== 'Outros') || [];
+  const linhasProteina = familiasProteina
+    .map((f) => {
+      const pr = Number(porProteina[f.nome]?.pratos) || 0;
+      const v = Number(porProteina[f.nome]?.variacoes) || 0;
+      return { familia: f, pratos: pr, variacoes: Math.min(Math.max(v || 1, 1), pr || 1) };
+    })
+    .filter((l) => l.pratos > 0);
+  const somaProteina = linhasProteina.reduce((s, l) => s + l.pratos, 0);
+  const porqueProteina = somaProteina === 0 ? 'Diga quantos pratos de cada proteína.'
+    : somaProteina > faltam ? `Passou ${somaProteina - faltam} do total: ${faltam === total ? `são ${total} pratos` : `faltam ${faltam}`}.`
+    : '';
+  const mudarProteina = (nome, campo, valor) => setPorProteina((x) => {
+    const atual = { pratos: '', variacoes: '', ...x[nome], [campo]: soNumero(valor) };
+    // variações acompanham os pratos até a pessoa mexer nelas: uma a cada 5 pratos
+    if (campo === 'pratos' && !x[nome]?.mexeuVariacoes) atual.variacoes = atual.pratos ? String(Math.max(1, Math.round(Number(atual.pratos) / 5))) : '';
+    if (campo === 'variacoes') atual.mexeuVariacoes = true;
+    return { ...x, [nome]: atual };
+  });
+  const gerarPorProteina = () => {
+    if (porqueProteina) return;
+    const naOrdem = ordem.proteina || [];
+    const acompanhamentos = grupos.filter((g) => g.chave !== 'proteina' && (ordem[g.chave] || []).length > 0);
+    let giro = rodada;                                   // cada variação puxa o próximo acompanhamento
+    const novos = [];
+    for (const l of linhasProteina) {
+      const ops = l.familia.opcoes.map((o) => o.id);
+      const preferidos = [...ops].sort((a, b) => {
+        const ia = naOrdem.indexOf(a), ib = naOrdem.indexOf(b);
+        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+      });
+      const aceitos = preferidos.filter((id) => !recusados.includes(id));
+      const lista = aceitos.length > 0 ? aceitos : preferidos;
+      const base = Math.floor(l.pratos / l.variacoes), sobra = l.pratos % l.variacoes;
+      for (let i = 0; i < l.variacoes; i++) {
+        const proteinaId = lista[i % lista.length];
+        const g0 = grupos.find((g) => g.chave === 'proteina');
+        const itens = [{ chave: 'proteina', preparoId: proteinaId, nome: nomePorId.get(proteinaId), gramagem: gramas.proteina ?? g0.padrao }];
+        for (const g of acompanhamentos) {
+          const id = ordem[g.chave][giro % ordem[g.chave].length];
+          itens.push({ chave: g.chave, preparoId: id, nome: nomePorId.get(id), gramagem: gramas[g.chave] ?? g.padrao });
+        }
+        giro += 1;
+        const assinatura = itens.map((x) => x.preparoId).join('|');
+        const quantidade = base + (i < sobra ? 1 : 0);
+        const igual = novos.find((n) => n.assinatura === assinatura);
+        if (igual) igual.quantidade += quantidade;
+        else novos.push({ id: Date.now() + novos.length, quantidade, itens, assinatura });
+      }
+    }
+    setPratos([...pratos, ...novos.map(({ assinatura, ...p }) => p)]);
+    setRodada(giro);
+    setPorProteina({});
+    setEscolha({});
+    setTela('revisar');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const resumoItens = (itens) => itens.slice(1).map(descreve).join(', ');
@@ -290,7 +353,30 @@ export default function MonteCardapioPage() {
           </div>
         )}
 
-        {podeSugerir && !editando && (
+        {equipe && !troca && !editando && faltam > 0 && familiasProteina.length > 0 && (
+          <div className="nv-card" style={{ display: 'grid', gap: 10, marginTop: 16 }}>
+            <div>
+              <b>Montar por proteína</b>
+              <div className="nv-hint">Diga quantos pratos de cada proteína e em quantas variações. A sugestão sai com os preparos que mais saem; depois você troca o que quiser.</div>
+            </div>
+            <div className="lk-porprot">
+              <span className="nv-hint">Proteína</span><span className="nv-hint">Pratos</span><span className="nv-hint">Variações</span>
+              {familiasProteina.map((f) => (
+                <div key={f.nome} style={{ display: 'contents' }}>
+                  <span>{f.nome} <small className="nv-hint">({f.opcoes.length} {f.opcoes.length === 1 ? 'preparo' : 'preparos'})</small></span>
+                  <input inputMode="numeric" aria-label={`Pratos de ${f.nome}`} value={porProteina[f.nome]?.pratos || ''} onChange={(e) => mudarProteina(f.nome, 'pratos', e.target.value)} placeholder="0" />
+                  <input inputMode="numeric" aria-label={`Variações de ${f.nome}`} value={porProteina[f.nome]?.variacoes || ''} onChange={(e) => mudarProteina(f.nome, 'variacoes', e.target.value)} placeholder="-" disabled={!porProteina[f.nome]?.pratos} />
+                </div>
+              ))}
+            </div>
+            <div className="nv-acoes" style={{ justifyContent: 'space-between' }}>
+              <span className="nv-hint">{porqueProteina || `${somaProteina} de ${faltam === total ? total : `${faltam} que faltam`}${somaProteina < faltam ? `; os outros ${faltam - somaProteina} você monta depois` : ''}.`}</span>
+              <button className="nv-btn pri" onClick={gerarPorProteina} disabled={Boolean(porqueProteina)}>Gerar sugestão</button>
+            </div>
+          </div>
+        )}
+
+        {podeSugerir && !editando && !equipe && (
           <div className="nv-card lk-sugere">
             <div>
               <b>Prefere uma sugestão?</b>

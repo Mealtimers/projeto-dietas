@@ -193,3 +193,13 @@ test('catálogo: ficha que já tem família não se repete em Outros', () => {
   assert.ok(fams.includes('Lentilha: Lentilha Refogada'));
   assert.ok(fams.includes('Outros: Ervilha seca'));
 });
+
+test('almoço e jantar: viram dois pedidos, cada parte com ao menos 1 e a soma na faixa', () => {
+  const { partesDoPedido } = require('../src/services/linkPedido.service');
+  assert.deepEqual(partesDoPedido({ tipoRefeicao: 'AMBOS', pratosAlmoco: 10, pratosJantar: 4 }),
+    [{ tipoRefeicao: 'ALMOCO', totalPratos: 10 }, { tipoRefeicao: 'JANTAR', totalPratos: 4 }]);
+  assert.deepEqual(partesDoPedido({ tipoRefeicao: 'JANTAR', totalPratos: 20 }), [{ tipoRefeicao: 'JANTAR', totalPratos: 20 }]);
+  assert.throws(() => partesDoPedido({ tipoRefeicao: 'AMBOS', pratosAlmoco: 10, pratosJantar: 0 }), /almoço e quantos de jantar/);
+  assert.throws(() => partesDoPedido({ tipoRefeicao: 'AMBOS', pratosAlmoco: 2, pratosJantar: 2 }), /somados/);
+  assert.throws(() => partesDoPedido({ tipoRefeicao: 'ALMOCO', totalPratos: 3 }), /entre/);
+});
