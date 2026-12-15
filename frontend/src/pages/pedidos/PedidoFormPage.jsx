@@ -2,6 +2,14 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { pedidosApi, clientesApi, alimentosApi, gruposApi, solicitacoesApi } from '../../services/api';
 
+// Mesma conta do servidor (cardapio.service.js): equivalência de carboidrato com o
+// arroz branco pela TACO, arredondada de 5 em 5 g.
+const gramagemDoCarboidrato = (ref, carbs) => {
+  const r = parseFloat(ref) || 0;
+  const bruto = carbs > 0 ? r * 28.1 / carbs : r;
+  return Math.max(5, Math.round(bruto / 5) * 5);
+};
+
 const STATUS_BLOQUEADO = ['APROVADO', 'CONCLUIDO', 'CANCELADO'];
 
 /* ── Helper: estado vazio de uma refeição ── */
@@ -470,7 +478,7 @@ export default function PedidoFormPage() {
               </div>
               <div style={{ fontSize: '0.8rem', color: 'var(--gray-400)', marginTop: 20, maxWidth: 260 }}>
                 {isCarb
-                  ? 'Demais carboidratos terão gramagem ajustada automaticamente pela tabela TACO'
+                  ? 'Cada carboidrato leva a mesma quantidade de carboidrato pela TACO; a gramagem de cada um aparece ao lado do nome'
                   : 'Aplicada a todos os preparos selecionados'}
               </div>
             </div>
@@ -511,9 +519,9 @@ export default function PedidoFormPage() {
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                         <span style={{ fontWeight: 600, fontSize: '0.9rem', color: algumMarcado ? 'var(--primary-dark)' : 'var(--gray-700)' }}>
                           {alimento.nome}
-                          {isCarb && alimento.carboidratosPor100g != null && (
-                            <span style={{ marginLeft: 8, fontSize: '0.72rem', fontWeight: 400, color: '#92400e', background: '#fefce8', border: '1px solid #fde68a', borderRadius: 8, padding: '1px 6px' }}>
-                              {alimento.carboidratosPor100g}g carbs/100g
+                          {isCarb && parseFloat(estado.gramagem) > 0 && (
+                            <span title={alimento.carboidratosPor100g != null ? `${alimento.carboidratosPor100g} g de carboidrato em 100 g (TACO)` : 'Sem valor da TACO: usa a referência'} style={{ marginLeft: 8, fontSize: '0.78rem', fontWeight: 700, color: '#92400e', background: '#fefce8', border: '1px solid #fde68a', borderRadius: 8, padding: '1px 8px' }}>
+                              {gramagemDoCarboidrato(estado.gramagem, alimento.carboidratosPor100g)} g por prato
                             </span>
                           )}
                         </span>

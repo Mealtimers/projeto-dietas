@@ -16,6 +16,17 @@ const prisma = require('../lib/prisma');
 // Referência fixa de carboidratos — Arroz Branco cozido (Tabela TACO/IBGE)
 const ARROZ_BRANCO_CARBS_POR_100G = 28.1;
 
+/**
+ * Função pura: gramagem de um carboidrato com a mesma quantidade de carboidrato
+ * que `gramagemRef` gramas de arroz branco (tabela TACO). Arredondada de 5 em 5 g
+ * (Talison, 14/12/2026). Sem o valor da TACO, vale a própria referência.
+ */
+function gramagemDoCarboidrato(gramagemRef, carbsPor100g) {
+  const ref = Number(gramagemRef) || 0;
+  const bruto = carbsPor100g > 0 ? ref * ARROZ_BRANCO_CARBS_POR_100G / carbsPor100g : ref;
+  return Math.max(5, Math.round(bruto / 5) * 5);
+}
+
 // ─── Ponto de entrada ────────────────────────────────────────────────────────
 
 async function gerarCardapio(pedidoId) {
@@ -161,16 +172,13 @@ function montarOpcoesCarboidrato(itensPermitidos) {
   if (itens.length === 0) return [];
 
   const gramagemRef = itens[0].gramagemBase;
-  const targetCarbs = parseFloat((gramagemRef * ARROZ_BRANCO_CARBS_POR_100G / 100).toFixed(2));
 
   // Agrupa por alimento para interleaving
   const porAlimento = new Map();
   for (const item of itens) {
     const alimento   = item.preparo.alimento;
     const carbsItem  = alimento.carboidratosPor100g;
-    const gramagem   = (carbsItem && carbsItem > 0)
-      ? parseFloat((targetCarbs * 100 / carbsItem).toFixed(1))
-      : gramagemRef;
+    const gramagem   = gramagemDoCarboidrato(gramagemRef, carbsItem);
 
     if (!porAlimento.has(alimento.id)) porAlimento.set(alimento.id, []);
     porAlimento.get(alimento.id).push({ preparoId: item.preparoId, gramagem, alimentoId: alimento.id });
@@ -229,4 +237,4 @@ function validarPedido(pedido) {
     throw new Error(`Soma das proteínas (${soma}) ≠ totalPratos (${pedido.totalPratos}).`);
 }
 
-module.exports = { gerarCardapio };
+module.exports = { gerarCardapio, gramagemDoCarboidrato, ARROZ_BRANCO_CARBS_POR_100G };
