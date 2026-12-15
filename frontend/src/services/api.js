@@ -131,6 +131,9 @@ export const portalPublicApi = {
 
 export const authApi = {
   eu: () => api.get('/auth/me'),
+  usuarios:      () => api.get('/auth/usuarios'),
+  criarUsuario:  (dados) => api.post('/auth/usuarios', dados),
+  editarUsuario: (id, dados) => api.put(`/auth/usuarios/${id}`, dados),
 };
 
 // Pedidos pelo link (lado da vendedora)

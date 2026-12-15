@@ -10,7 +10,7 @@ export default function Layout() {
   const [solicitacoesPendentes, setSolicitacoesPendentes] = useState(0);
   // Menu novo (Pedidos numa tela só) aparece só para administrador por enquanto.
   // Quem não é administrador continua vendo o menu antigo, sem mudança.
-  const { admin } = usePerfil();
+  const { admin, gerenciaAcessos } = usePerfil();
 
   useEffect(() => {
     const fetchContagem = () => {
@@ -45,6 +45,7 @@ export default function Layout() {
             <NavLink to="/" end className={({ isActive }) => isActive ? 'active' : ''}>Pedidos</NavLink>
             <NavLink to="/clientes" className={({ isActive }) => isActive ? 'active' : ''}>Clientes</NavLink>
             <NavLink to="/base-alimentar" className={({ isActive }) => isActive ? 'active' : ''}>Base Alimentar</NavLink>
+            {gerenciaAcessos && <NavLink to="/acessos" className={({ isActive }) => isActive ? 'active' : ''}>Acessos</NavLink>}
             <details className="nav-antigas">
               <summary>Telas antigas</summary>
               <NavLink to="/painel-antigo">Dashboard</NavLink>

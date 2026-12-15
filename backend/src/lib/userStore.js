@@ -18,19 +18,58 @@ function hashPassword(pass) {
   return crypto.createHash('sha256').update(pass + secret).digest('hex');
 }
 
-function loadUsers() {
-  ensureDataDir();
-  if (!fs.existsSync(USERS_FILE)) return [];
+// Os usuários ficam no banco (tabela Usuario). Em memória fica uma cópia, para o
+// login e o middleware continuarem síncronos; toda mudança é gravada no banco em
+// seguida, uma de cada vez. O arquivo users.json só é lido uma vez, para trazer
+// quem existia antes da troca (14/12/2026).
+let cache = [];
+let fila = Promise.resolve();
+
+function lerArquivo() {
   try {
+    if (!fs.existsSync(USERS_FILE)) return [];
     return JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
   } catch {
     return [];
   }
 }
 
+const paraBanco = (u) => ({
+  id: u.id, nome: u.nome, login: u.login, email: u.email || null, senhaHash: u.senhaHash,
+  role: u.role || 'operador', ativo: u.ativo !== false,
+  criadoEm: u.criadoEm ? new Date(u.criadoEm) : new Date(),
+});
+const doBanco = (r) => ({ ...r, criadoEm: r.criadoEm instanceof Date ? r.criadoEm.toISOString() : r.criadoEm });
+
+/** Carrega do banco antes de o servidor aceitar pedidos. */
+async function iniciar() {
+  const prisma = require('./prisma');
+  const linhas = await prisma.usuario.findMany();
+  if (linhas.length) {
+    cache = linhas.map(doBanco);
+  } else {
+    cache = lerArquivo();
+    if (cache.length) await gravarTudo(cache);
+  }
+}
+
+function gravarTudo(users) {
+  const prisma = require('./prisma');
+  fila = fila.then(() => prisma.$transaction([
+    prisma.usuario.deleteMany({ where: { id: { notIn: users.map((u) => u.id) } } }),
+    ...users.map((u) => prisma.usuario.upsert({ where: { id: u.id }, create: paraBanco(u), update: paraBanco(u) })),
+  ])).catch((e) => console.error('[auth] não consegui gravar os usuários no banco:', e.message));
+  return fila;
+}
+
+function loadUsers() { return cache; }
+
+/** Para testes: usa esta lista sem passar pelo banco. */
+function usarLista(users) { cache = users; }
+
 function saveUsers(users) {
-  ensureDataDir();
-  fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf-8');
+  cache = users;
+  return gravarTudo(users);
 }
 
 // ── Seed / sincronia do admin padrão ─────────────────────────────────
@@ -78,6 +117,7 @@ function seedDefaultAdmin() {
 // ── CRUD ─────────────────────────────────────────────────────────────
 
 function getUsers() { return loadUsers(); }
+function esperarGravacao() { return fila; }
 
 function findByLogin(login) {
   if (!login) return null;
@@ -124,6 +164,9 @@ function sanitize(u) {
 
 module.exports = {
   hashPassword,
+  iniciar,
+  esperarGravacao,
+  usarLista,
   seedDefaultAdmin,
   getUsers,
   findByLogin,

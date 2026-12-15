@@ -307,3 +307,16 @@ model Ajuste {
   valor        Json
   atualizadoEm DateTime @updatedAt
 }
+
+// Quem entra no Dietas (14/12/2026). Antes ficava num arquivo do servidor, que o
+// Railway apaga a cada deploy (sem volume): login criado pela tela sumia.
+model Usuario {
+  id        String   @id
+  nome      String
+  login     String   @unique
+  email     String?
+  senhaHash String
+  role      String   @default("operador")
+  ativo     Boolean  @default(true)
+  criadoEm  DateTime @default(now())
+}

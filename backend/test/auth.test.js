@@ -10,10 +10,10 @@ const jwt = require('jsonwebtoken');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dietas-auth-'));
 process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'segredo-de-teste';
-fs.writeFileSync(path.join(dir, 'users.json'), JSON.stringify([
+require('../src/lib/userStore').usarLista([
   { id: 'admin-1', nome: 'Administrador', login: 'mealtime', role: 'admin', ativo: true },
   { id: 'user-2', nome: 'Desligada', login: 'fulana', role: 'operador', ativo: false },
-]));
+]);
 
 const auth = require('../src/middlewares/auth');
 const assinar = (corpo, segredo = 'segredo-de-teste') => jwt.sign(corpo, segredo, { expiresIn: '1h' });
@@ -86,4 +86,12 @@ test('Pedidos pelo link está atrás da trava de administrador', () => {
   camada.handle({ user: { role: 'operador' }, url: '/', method: 'GET' }, res, () => { passou = true; });
   assert.equal(passou, false);
   assert.equal(res.codigo, 403);
+});
+
+test('acessos: só o admin padrão e o admin do Painel criam e mudam acessos', () => {
+  const { gerenciaAcessos } = require('../src/routes/auth.routes');
+  assert.equal(gerenciaAcessos({ userId: 'admin-1', role: 'admin' }), true);
+  assert.equal(gerenciaAcessos({ userId: 'sso:talison', role: 'admin' }), true);
+  assert.equal(gerenciaAcessos({ userId: 'user-123-abcd', role: 'admin' }), false); // criado pela tela (Thaís)
+  assert.equal(gerenciaAcessos({ userId: 'admin-1', role: 'operador' }), false);
 });

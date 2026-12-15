@@ -9,6 +9,7 @@ import ClientesPage from './pages/clientes/ClientesPage';
 import ClienteFormPage from './pages/clientes/ClienteFormPage';
 import ClienteDetalhePage from './pages/clientes/ClienteDetalhePage';
 import BaseAlimentarPage from './pages/base/BaseAlimentarPage';
+import AcessosPage from './pages/AcessosPage';
 import PedidosPage from './pages/pedidos/PedidosPage';
 import PedidoFormPage from './pages/pedidos/PedidoFormPage';
 import PedidoDetalhePage from './pages/pedidos/PedidoDetalhePage';
@@ -84,6 +85,7 @@ export default function App() {
               <Route path="clientes/:id" element={<ClienteDetalhePage />} />
               <Route path="clientes/:id/editar" element={<ClienteFormPage />} />
               <Route path="base-alimentar" element={<BaseAlimentarPage />} />
+              <Route path="acessos" element={<AcessosPage />} />
               <Route path="pedidos" element={<PedidosPage />} />
               <Route path="pedidos/novo" element={<PedidoFormPage />} />
               <Route path="pedidos/:id/editar" element={<PedidoFormPage />} />

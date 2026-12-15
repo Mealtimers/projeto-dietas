@@ -10,7 +10,7 @@ const authRoutes   = require('./routes/auth.routes');
 const portalRoutes = require('./routes/portal.routes');
 const auth         = require('./middlewares/auth');
 const errorHandler = require('./middlewares/errorHandler');
-const { seedDefaultAdmin } = require('./lib/userStore');
+const userStore = require('./lib/userStore');
 
 // ── Validação de JWT_SECRET em produção ─────────────────────────
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
@@ -19,8 +19,6 @@ if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
 
 const app = express();
 
-// ── Seed admin padrão na primeira execução ──────────────────────
-seedDefaultAdmin();
 
 // ── Trust proxy (Railway/Heroku usa reverse proxy) ──────────────
 app.set('trust proxy', 1);
@@ -99,10 +97,14 @@ app.get('*', (req, res) => {
 });
 
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => {
+// Usuários vêm do banco antes de aceitar login; depois garante o admin padrão.
+userStore.iniciar()
+  .catch((e) => console.error('[auth] não consegui ler os usuários do banco:', e.message))
+  .then(() => userStore.seedDefaultAdmin())
+  .then(() => app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
   // Espelha o catálogo do MealControl (custo e situação da ficha) na subida e a cada 6 h
   require('./services/mealcontrolSync.service').agendar();
-});
+}));
 
 module.exports = app;

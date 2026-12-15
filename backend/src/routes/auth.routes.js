@@ -19,6 +19,11 @@ const SMTP_PASS = process.env.SMTP_PASS || '';
 // ── Recovery tokens (in memory, 15 min TTL) ─────────────────────────
 const resetTokens = new Map();
 
+// Quem cria e muda acessos: administrador que NÃO foi criado pela tela de Acessos
+// (o admin padrão e quem entra pelo Painel Geral). Talison, 15/12/2026: a Thaís
+// entra como administradora, mas acesso fica com ele.
+const gerenciaAcessos = (u) => u?.role === 'admin' && !String(u.userId || '').startsWith('user-');
+
 // ── POST /api/auth/login ────────────────────────────────────────────
 router.post('/login', (req, res) => {
   const { usuario, senha } = req.body || {};
@@ -124,33 +129,36 @@ router.post('/change-password', auth, (req, res) => {
 // ── GET /api/auth/me — dados do usuário logado ──────────────────────
 router.get('/me', auth, (req, res) => {
   // Quem entrou pelo Painel Geral sem cadastro local não tem registro aqui
-  if (req.user.sso) return res.json({ id: req.user.userId, nome: req.user.nome, login: req.user.usuario, role: req.user.role, sso: true });
+  const gerencia = gerenciaAcessos(req.user);
+  if (req.user.sso) return res.json({ id: req.user.userId, nome: req.user.nome, login: req.user.usuario, role: req.user.role, sso: true, gerenciaAcessos: gerencia });
   const user = store.findById(req.user.userId);
   if (!user) return res.status(404).json({ error: 'Usuário não encontrado.' });
-  res.json(store.sanitize(user));
+  res.json({ ...store.sanitize(user), gerenciaAcessos: gerencia });
 });
 
 // ── CRUD Usuários (admin only) ──────────────────────────────────────
 
 router.get('/usuarios', auth, (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Acesso negado.' });
+  if (!gerenciaAcessos(req.user)) return res.status(403).json({ error: 'Só quem administra os acessos pode fazer isso.' });
   res.json({ ok: true, users: store.getUsers().map(store.sanitize) });
 });
 
 router.post('/usuarios', auth, (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Acesso negado.' });
+  if (!gerenciaAcessos(req.user)) return res.status(403).json({ error: 'Só quem administra os acessos pode fazer isso.' });
   const { nome, login, senha, role, email } = req.body || {};
 
   if (!nome || !login || !senha) return res.status(400).json({ error: 'Nome, login e senha são obrigatórios.' });
   const validRoles = ['admin', 'operador'];
   const finalRole = validRoles.includes(role) ? role : 'operador';
 
-  if (store.findByLogin(login)) return res.status(409).json({ error: 'Login já existe.' });
+  if (store.getUsers().some((u) => u.login.toLowerCase() === String(login).trim().toLowerCase()))
+    return res.status(409).json({ error: 'Esse login já existe (pode estar desativado).' });
+  if (String(senha).length < 6) return res.status(400).json({ error: 'A senha precisa ter pelo menos 6 caracteres.' });
 
   const user = {
     id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    nome,
-    login,
+    nome: String(nome).trim(),
+    login: String(login).trim(),
     email: email ? email.toLowerCase().trim() : null,
     senhaHash: store.hashPassword(senha),
     role: finalRole,
@@ -163,7 +171,7 @@ router.post('/usuarios', auth, (req, res) => {
 });
 
 router.put('/usuarios/:id', auth, (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Acesso negado.' });
+  if (!gerenciaAcessos(req.user)) return res.status(403).json({ error: 'Só quem administra os acessos pode fazer isso.' });
   const { nome, role, senha, ativo, email } = req.body || {};
   const user = store.findById(req.params.id);
   if (!user) return res.status(404).json({ error: 'Usuário não encontrado.' });
@@ -171,7 +179,12 @@ router.put('/usuarios/:id', auth, (req, res) => {
   const updates = {};
   if (nome !== undefined) updates.nome = nome;
   if (role !== undefined && ['admin', 'operador'].includes(role)) updates.role = role;
-  if (senha) updates.senhaHash = store.hashPassword(senha);
+  if (senha) {
+    if (String(senha).length < 6) return res.status(400).json({ error: 'A senha precisa ter pelo menos 6 caracteres.' });
+    updates.senhaHash = store.hashPassword(senha);
+  }
+  if (user.id === 'admin-1' && (ativo === false || (role && role !== 'admin')))
+    return res.status(400).json({ error: 'O administrador padrão não pode ser desativado nem rebaixado.' });
   if (ativo !== undefined) updates.ativo = ativo;
   if (email !== undefined) updates.email = email ? email.toLowerCase().trim() : null;
 
@@ -181,7 +194,7 @@ router.put('/usuarios/:id', auth, (req, res) => {
 });
 
 router.delete('/usuarios/:id', auth, (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Acesso negado.' });
+  if (!gerenciaAcessos(req.user)) return res.status(403).json({ error: 'Só quem administra os acessos pode fazer isso.' });
   const user = store.findById(req.params.id);
   if (!user) return res.status(404).json({ error: 'Usuário não encontrado.' });
   if (user.id === 'admin-1') return res.status(400).json({ error: 'Não é possível excluir o admin padrão.' });
@@ -191,3 +204,4 @@ router.delete('/usuarios/:id', auth, (req, res) => {
 });
 
 module.exports = router;
+module.exports.gerenciaAcessos = gerenciaAcessos;

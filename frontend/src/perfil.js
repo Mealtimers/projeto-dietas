@@ -10,16 +10,17 @@ export function esquecerPerfil() { try { localStorage.removeItem(CHAVE); } catch
 
 export function usePerfil() {
   const [role, setRole] = useState(lido);
+  const [gerencia, setGerencia] = useState(false);
   useEffect(() => {
     let vivo = true;
     authApi.eu()
       .then((res) => {
         const r = res.data?.role || '';
         try { localStorage.setItem(CHAVE, r); } catch { /* sem armazenamento */ }
-        if (vivo) setRole(r);
+        if (vivo) { setRole(r); setGerencia(Boolean(res.data?.gerenciaAcessos)); }
       })
       .catch(() => { if (vivo) setRole((r) => r || 'desconhecido'); });   // sem resposta: segue no modelo antigo
     return () => { vivo = false; };
   }, []);
-  return { admin: role === 'admin', carregado: role !== '' };
+  return { admin: role === 'admin', carregado: role !== '', gerenciaAcessos: gerencia };
 }
