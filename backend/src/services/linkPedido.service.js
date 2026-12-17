@@ -31,6 +31,11 @@ const GRUPOS_DA_SUGESTAO = ['proteina', 'carboidrato', 'leguminosa', 'legume'];
 const MAX_SUGESTAO_POR_GRUPO = 8;
 const MIN_PRATOS = 5;
 const GRAMAGEM_LIVRE = { min: 10, max: 500 };
+// Mix de legumes "peso livre" (Thaís e Talison, 17/12/2026): dieta que libera legume à vontade.
+// Aparece como "peso livre" nas telas e no mapa de montagem (ItemLote.obs); no custo e no
+// somatório da produção conta 150 g. Usa a ficha "Mix variado de vegetais", reservada para isso.
+// Só a equipe vê a opção; o link do cliente não mostra.
+const MIX_LIVRE = { preparo: 'Mix variado de vegetais', nome: 'Mix de legumes (peso livre)', familia: 'Peso livre', gramagem: 150, obs: 'peso livre' };
 const MAX_PRATOS = 200;
 const VALIDADE_PADRAO_DIAS = 7;
 const CATEGORIAS_BASE = new Set(['proteinas', 'carboidratos', 'legumes', 'molhos']);
@@ -40,22 +45,31 @@ const erro = (status, message) => Object.assign(new Error(message), { status });
 
 // ── Catálogo: só preparo ativo, com ficha em dia no MealControl ──────────────
 async function catalogo() {
-  const preparos = await prisma.preparoAlimento.findMany({
-    where: { ativo: true, mcFichaOk: true, mealcontrolRecipeId: { not: null }, alimento: { ativo: true } },
-    select: { id: true, nome: true, mcCategoria: true, mealcontrolRecipeId: true, alimento: { select: { nome: true, grupo: { select: { nome: true } } } } },
-    orderBy: [{ alimento: { nome: 'asc' } }, { nome: 'asc' }],
-  });
-  return montarCatalogo(preparos);
+  const [preparos, mix] = await Promise.all([
+    prisma.preparoAlimento.findMany({
+      where: { ativo: true, mcFichaOk: true, mealcontrolRecipeId: { not: null }, alimento: { ativo: true } },
+      select: { id: true, nome: true, mcCategoria: true, mealcontrolRecipeId: true, alimento: { select: { nome: true, grupo: { select: { nome: true } } } } },
+      orderBy: [{ alimento: { nome: 'asc' } }, { nome: 'asc' }],
+    }),
+    prisma.preparoAlimento.findFirst({ where: { nome: MIX_LIVRE.preparo, mcFichaOk: true, mealcontrolRecipeId: { not: null } }, select: { id: true } }),
+  ]);
+  return montarCatalogo(preparos, { mixLivreId: mix?.id || null });
+}
+
+/** Função pura: tira a opção "peso livre" (o link do cliente não mostra). */
+function semPesoLivre(cat) {
+  return cat.map((g) => ({ ...g, familias: g.familias.filter((f) => !f.opcoes.some((o) => o.pesoLivre)) }));
 }
 
 /** Função pura: agrupa os preparos oferecidos por grupo e por família (alimento). */
-function montarCatalogo(preparos) {
+function montarCatalogo(preparos, { mixLivreId = null } = {}) {
   // Ficha que já está numa família de verdade não se repete em "Outros" (14/12/2026).
   const fichaComFamilia = new Set(preparos.filter((p) => p.alimento?.nome !== 'Meal Control' && p.mealcontrolRecipeId != null).map((p) => p.mealcontrolRecipeId));
   return GRUPOS.map((g) => {
     const familias = new Map();
     for (const p of preparos) {
       if (p.alimento?.grupo?.nome !== g.grupoDb) continue;
+      if (p.id === mixLivreId) continue; // o mix reservado só aparece como "peso livre"
       if (!CATEGORIAS_BASE.has(semAcento(p.mcCategoria))) continue; // prato pronto não entra
       if (p.alimento.nome === 'Meal Control' && p.mealcontrolRecipeId != null && fichaComFamilia.has(p.mealcontrolRecipeId)) continue;
       const fam = p.alimento.nome === 'Meal Control' ? 'Outros' : p.alimento.nome;
@@ -65,6 +79,8 @@ function montarCatalogo(preparos) {
     const lista = [...familias.entries()]
       .map(([nome, opcoes]) => ({ nome, opcoes }))
       .sort((a, b) => (a.nome === 'Outros') - (b.nome === 'Outros') || a.nome.localeCompare(b.nome, 'pt-BR'));
+    if (g.chave === 'legume' && mixLivreId)
+      lista.unshift({ nome: MIX_LIVRE.familia, opcoes: [{ id: mixLivreId, nome: MIX_LIVRE.nome, pesoLivre: true, gramagem: MIX_LIVRE.gramagem }] });
     return { chave: g.chave, titulo: g.titulo, obrigatorio: g.obrigatorio, gramagens: g.gramagens, padrao: g.padrao, familias: lista };
   }).filter((g) => g.familias.length > 0);
 }
@@ -80,7 +96,7 @@ function ordemDaSugestao(cat, usos) {
   const saida = {};
   for (const g of cat) {
     if (!GRUPOS_DA_SUGESTAO.includes(g.chave)) continue;
-    const todas = g.familias.flatMap((f) => f.opcoes.map((o) => ({ id: o.id, nome: o.nome, familia: f.nome, n: usos.get(o.id) || 0 })));
+    const todas = g.familias.flatMap((f) => f.opcoes.filter((o) => !o.pesoLivre).map((o) => ({ id: o.id, nome: o.nome, familia: f.nome, n: usos.get(o.id) || 0 })));
     const topo = Math.max(0, ...todas.map((o) => o.n));
     let cand = topo > 0 ? todas.filter((o) => o.n >= topo * 0.1) : todas.slice(0, 3);
     cand.sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -104,14 +120,14 @@ async function sugestao(cat) {
  * combinada. Devolve os lotes prontos para gravar ou lança erro 400 com a frase
  * que o cliente lê.
  */
-function validarPratos(pratos, cat, totalPratos, { exigirObrigatorio = true, gramagemLivre = false } = {}) {
+function validarPratos(pratos, cat, totalPratos, { exigirObrigatorio = true, gramagemLivre = false, repetirGrupo = false } = {}) {
   if (!Array.isArray(pratos) || pratos.length === 0) throw erro(400, 'Monte ao menos um prato.');
   if (pratos.length > 60) throw erro(400, 'Combinações demais num pedido só.');
 
   const porPreparo = new Map(); // preparoId -> definição do grupo (com as gramagens que o catálogo aceita)
   for (const g of cat) {
     const def = { ...GRUPOS.find((x) => x.chave === g.chave), gramagens: g.gramagens };
-    for (const f of g.familias) for (const o of f.opcoes) porPreparo.set(o.id, def);
+    for (const f of g.familias) for (const o of f.opcoes) porPreparo.set(o.id, o.pesoLivre ? { ...def, pesoLivre: true } : def);
   }
 
   const lotes = [];
@@ -126,8 +142,11 @@ function validarPratos(pratos, cat, totalPratos, { exigirObrigatorio = true, gra
     for (const it of itens) {
       const def = porPreparo.get(String(it?.preparoId || ''));
       if (!def) throw erro(400, `Prato ${n}: um dos itens não está mais disponível. Atualize a página.`);
-      if (vistos.has(def.chave)) throw erro(400, `Prato ${n}: escolha só um item de ${def.titulo.toLowerCase()}.`);
-      vistos.add(def.chave);
+      // Dieta pronta pode ter dois do mesmo grupo (arroz e batata); o mesmo preparo duas vezes, não.
+      if (repetirGrupo ? vistos.has(it.preparoId) : vistos.has(def.chave))
+        throw erro(400, repetirGrupo ? `Prato ${n}: item repetido.` : `Prato ${n}: escolha só um item de ${def.titulo.toLowerCase()}.`);
+      vistos.add(def.chave); vistos.add(it.preparoId);
+      if (def.pesoLivre) { saida.push({ preparoId: String(it.preparoId), gramagem: MIX_LIVRE.gramagem, grupoNome: def.item, obs: MIX_LIVRE.obs }); continue; }
       const gramagem = Number(it?.gramagem);
       // Cardápio pronto (dieta do cliente) traz a gramagem da dieta: vale qualquer número inteiro razoável.
       const gramagemOk = gramagemLivre
@@ -299,7 +318,7 @@ const PEDIDO_DA_LISTA = {
         orderBy: ORDEM_DOS_LOTES,
         select: {
           quantidade: true,
-          itens: { select: { gramagem: true, grupoNome: true, preparo: { select: { nome: true, mcCustoKg: true } } } },
+          itens: { select: { gramagem: true, grupoNome: true, obs: true, preparo: { select: { nome: true, mcCustoKg: true } } } },
         },
       },
     },
@@ -337,7 +356,7 @@ function resumoDoPedido(pedido, embalagem = null) {
       custo: c.custo > 0 ? Math.round((c.custo + porPrato) * 100) / 100 : 0,
       itens: [...lote.itens]
         .sort((a, b) => ORDEM_GRUPOS.indexOf(a.grupoNome) - ORDEM_GRUPOS.indexOf(b.grupoNome))
-        .map((i) => ({ grupo: i.grupoNome, nome: i.preparo.nome, gramagem: i.gramagem })),
+        .map((i) => (ehPesoLivre(i) ? { grupo: i.grupoNome, nome: MIX_LIVRE.nome, gramagem: i.gramagem, pesoLivre: true } : { grupo: i.grupoNome, nome: i.preparo.nome, gramagem: i.gramagem })),
       };
     }),
   };
@@ -510,6 +529,7 @@ const entregar  = async (id) => entregarPedido(await pedidoDoLink(id));
 
 // ── Troca de sabores pela equipe (cliente pediu para trocar depois de enviar) ──
 const STATUS_QUE_ACEITAM_TROCA = ['GERADO', 'AGUARDANDO_APROVACAO', 'APROVADO', 'EM_PRODUCAO'];
+const ehPesoLivre = (item) => item?.obs === MIX_LIVRE.obs;
 const chaveDoItem = (grupoNome) => (GRUPOS.find((g) => g.item === grupoNome || g.grupoDb === grupoNome) || {}).chave;
 
 async function gravarLotes(tx, versaoId, lotes) {
@@ -537,7 +557,7 @@ function completarCatalogo(cat, lotes) {
         g = { chave, titulo: def.titulo, obrigatorio: def.obrigatorio, gramagens: [...def.gramagens], padrao: def.padrao, familias: [] };
         grupos.splice(GRUPOS.findIndex((x) => x.chave === chave), 0, g);
       }
-      if (!g.gramagens.includes(it.gramagem)) g.gramagens = [...g.gramagens, it.gramagem].sort((a, b) => a - b);
+      if (!ehPesoLivre(it) && !g.gramagens.includes(it.gramagem)) g.gramagens = [...g.gramagens, it.gramagem].sort((a, b) => a - b);
       if (temNoCatalogo.has(it.preparoId)) continue;
       let fam = g.familias.find((f) => f.nome === 'Do pedido');
       if (!fam) { fam = { nome: 'Do pedido', opcoes: [] }; g.familias.push(fam); }
@@ -580,7 +600,9 @@ async function cardapioDoPedido(pedidoId) {
       codigo: codigos[i] || null,
       itens: [...l.itens]
         .sort((a, b) => ORDEM_GRUPOS.indexOf(a.grupoNome) - ORDEM_GRUPOS.indexOf(b.grupoNome))
-        .map((it) => ({ chave: chaveDoItem(it.grupoNome), preparoId: it.preparoId, nome: it.preparo.nome, gramagem: it.gramagem })),
+        .map((it) => (ehPesoLivre(it)
+          ? { chave: chaveDoItem(it.grupoNome), preparoId: it.preparoId, nome: MIX_LIVRE.nome, gramagem: it.gramagem, pesoLivre: true }
+          : { chave: chaveDoItem(it.grupoNome), preparoId: it.preparoId, nome: it.preparo.nome, gramagem: it.gramagem })),
     })),
   };
 }
@@ -592,7 +614,7 @@ async function cardapioDoPedido(pedidoId) {
  */
 async function trocarPratos(pedidoId, { pratos, observacoes }) {
   const atual = await cardapioDoPedido(pedidoId);
-  const lotes = validarPratos(pratos, atual.grupos, atual.totalPratos, { exigirObrigatorio: false });
+  const lotes = validarPratos(pratos, atual.grupos, atual.totalPratos, { exigirObrigatorio: false, repetirGrupo: true });
   await prisma.$transaction(async (tx) => {
     const ultima = await tx.cardapioVersao.findFirst({ where: { pedidoId: atual.pedidoId }, orderBy: { numero: 'desc' } });
     await tx.cardapioVersao.updateMany({ where: { pedidoId: atual.pedidoId }, data: { ativo: false } });
@@ -618,7 +640,8 @@ async function abrir(token, { equipe = false } = {}) {
   if (link.pedidoId) return { ...base, situacao: 'enviado' };
   if (link.expiraEm < new Date()) return { ...base, situacao: 'expirado' };
   if (!link.abertoEm && !equipe) await prisma.linkPedido.update({ where: { id: link.id }, data: { abertoEm: new Date() } });
-  const grupos = await catalogo();
+  const cheio = await catalogo();
+  const grupos = equipe ? cheio : semPesoLivre(cheio);
   return { ...base, situacao: 'aberto', expiraEm: link.expiraEm, grupos, sugestao: await sugestao(grupos) };
 }
 
@@ -657,7 +680,7 @@ async function enviar(token, { pratos, observacoes }, opcoes = {}) {
 }
 
 module.exports = {
-  GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS, GRAMAGEM_LIVRE, ORDEM_GRUPOS,
+  GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS, GRAMAGEM_LIVRE, ORDEM_GRUPOS, MIX_LIVRE, semPesoLivre, ehPesoLivre,
   catalogo, montarCatalogo, ordemDaSugestao, validarPratos, partesDoPedido, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
   custoDoPrato, custoComEmbalagem, codigosDosPedidos, completarCatalogo, mesmoTelefone,
   confirmarPedido, entregarPedido, cardapioDoPedido, trocarPratos,

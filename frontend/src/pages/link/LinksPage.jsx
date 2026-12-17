@@ -339,7 +339,7 @@ export default function LinksPage() {
                           <b>{p.quantidade}×</b>
                           <div>
                             {p.codigo && <span className="nv-cod">{p.codigo}</span>}
-                            {p.itens.map((it) => (it.gramagem > 0 ? `${it.nome} ${it.gramagem} g` : it.nome)).join(' · ')}
+                            {p.itens.map((it) => (it.pesoLivre || !(it.gramagem > 0) ? it.nome : `${it.nome} ${it.gramagem} g`)).join(' · ')}
                             {p.semCusto?.length > 0 && <div className="nv-hint">Sem custo na ficha: {p.semCusto.join(', ')}</div>}
                           </div>
                           <span className="nv-custo">{p.custo > 0 ? `${brl(p.custo)} /prato` : ''}</span>

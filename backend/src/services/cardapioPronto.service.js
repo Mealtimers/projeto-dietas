@@ -21,18 +21,18 @@ const erro = (status, message) => Object.assign(new Error(message), { status });
 const MAX_FOTOS = 4;
 const MAX_BASE64 = 6 * 1024 * 1024;
 const MAX_TEXTO = 12000;
-const OPCOES_PRONTO = { exigirObrigatorio: false, gramagemLivre: true };
+const OPCOES_PRONTO = { exigirObrigatorio: false, gramagemLivre: true, repetirGrupo: true };
 
 /** Função pura: id do preparo -> chave do grupo e nome, a partir do catálogo. */
 function indiceDoCatalogo(cat) {
   const m = new Map();
-  for (const g of cat) for (const f of g.familias) for (const o of f.opcoes) m.set(o.id, { chave: g.chave, nome: o.nome, familia: f.nome });
+  for (const g of cat) for (const f of g.familias) for (const o of f.opcoes) m.set(o.id, { chave: g.chave, nome: o.nome, familia: f.nome, pesoLivre: Boolean(o.pesoLivre) });
   return m;
 }
 
 /** Função pura: o catálogo em linhas curtas para a IA escolher pelo id. */
 function catalogoParaIa(cat) {
-  return cat.map((g) => `## ${g.chave}\n` + g.familias.flatMap((f) => f.opcoes.map((o) => `${o.id} | ${f.nome === 'Outros' ? '' : `${f.nome} - `}${o.nome}`)).join('\n')).join('\n\n');
+  return cat.map((g) => `## ${g.chave}\n` + g.familias.flatMap((f) => f.opcoes.map((o) => `${o.id} | ${o.pesoLivre ? 'PESO LIVRE - ' : f.nome === 'Outros' ? '' : `${f.nome} - `}${o.nome}`)).join('\n')).join('\n\n');
 }
 
 const t = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -56,16 +56,19 @@ function normalizarLeitura(r, cat, { refeicaoPadrao = 'ALMOCO' } = {}) {
   (Array.isArray(r?.pratos) ? r.pratos : []).slice(0, 60).forEach((p) => {
     const quantidade = Math.max(1, Math.min(200, Math.round(Number(p?.quantidade) || 1)));
     const vistos = new Set();
-    const itens = [];
+    let itens = [];
     for (const it of Array.isArray(p?.itens) ? p.itens : []) {
       const achado = indice.get(String(it?.preparoId || ''));
       const chave = achado ? achado.chave : (chaves.has(it?.grupo) ? it.grupo : null);
       if (!chave) { if (t(it?.lido, 80)) avisos.push(`Fora do cardápio da fábrica: "${t(it.lido, 80)}".`); continue; }
-      if (vistos.has(chave)) { avisos.push(`Prato com dois itens de ${chave}: ficou só o primeiro ("${t(it?.lido, 60)}" saiu).`); continue; }
-      vistos.add(chave);
+      if (achado && vistos.has(it.preparoId)) continue; // o mesmo preparo duas vezes no prato
+      if (achado) vistos.add(it.preparoId);
+      if (achado?.pesoLivre) { itens.push({ chave, preparoId: String(it.preparoId), lido: t(it?.lido, 80) || achado.nome, gramagem: links.MIX_LIVRE.gramagem, pesoLivre: true }); continue; }
       const g = Math.round(Number(it?.gramagem));
       itens.push({ chave, preparoId: achado ? String(it.preparoId) : null, lido: t(it?.lido, 80) || (achado ? achado.nome : ''), gramagem: Number.isFinite(g) && g > 0 ? g : null });
     }
+    // Com o mix peso livre no prato, os outros legumes já estão nele.
+    if (itens.some((i) => i.pesoLivre)) itens = itens.filter((i) => i.chave !== 'legume' || i.pesoLivre);
     if (itens.length) pratos.push({ quantidade, refeicao: refeicaoDe(p?.refeicao, refeicaoPadrao), itens });
   });
   return { pratos, avisos: avisos.slice(0, 16) };
@@ -80,9 +83,11 @@ Formato:
 Regras:
 - Cada marmita diferente é um prato. quantidade = quantas unidades dessa marmita ("5x", "5 unidades", "5 marmitas"). Sem quantidade escrita: 1 e explique em avisos.
 - refeicao: "ALMOCO" ou "JANTAR" quando o cardápio disser (almoço/janta/jantar). Sem indicação: "".
-- itens: um por componente do prato. grupo é um destes: proteina, carboidrato, leguminosa (feijão, lentilha, grão-de-bico), legume, molho.
+- itens: um por componente do prato (pode haver dois do mesmo grupo). grupo é um destes: proteina, carboidrato, leguminosa (feijão, lentilha, grão-de-bico), legume, molho.
 - preparoId: o id do CATÁLOGO que corresponde ao item (mesmo alimento e mesmo preparo, ou o mais próximo do mesmo alimento: "frango grelhado" pode ser "Frango em tiras" se não houver grelhado; arroz branco = arroz branco, não integral). Se o alimento não existe no catálogo, preparoId = null e explique em avisos.
-- Seleção ou lista de legumes vira o item de legume do catálogo que for mix ou seleção de legumes, se houver.
+- Legume "peso livre", "à vontade", "livre", sem gramagem, seleção de legumes, ou mais de um legume no mesmo prato: UM item só, o legume marcado PESO LIVRE no catálogo (gramagem null). Não liste os legumes separados.
+- Legume único com gramagem escrita (ex.: "brócolis 80g"): o preparo daquele legume, com a gramagem.
+- Dois carboidratos no mesmo prato (ex.: arroz e batata): os dois, como dois itens de carboidrato. Vale para qualquer grupo.
 - lido = o trecho como está no cardápio, curto.
 - gramagem = número em gramas do item. Sem gramagem escrita: null. Medida caseira (colher, concha, xícara): null e explique em avisos.
 - Regra que vale para todas as marmitas ("todas com 100g de feijão") entra em cada prato.
@@ -119,7 +124,9 @@ function pratosDosLotes(lotes, refeicao, cat) {
     refeicao,
     itens: [...l.itens]
       .sort((a, b) => links.ORDEM_GRUPOS.indexOf(a.grupoNome) - links.ORDEM_GRUPOS.indexOf(b.grupoNome))
-      .map((it) => ({ chave: chaveDe(it.grupoNome), preparoId: indice.has(it.preparoId) ? it.preparoId : null, lido: it.preparo?.nome || '', gramagem: it.gramagem }))
+      .map((it) => (links.ehPesoLivre(it) && indice.get(it.preparoId)?.pesoLivre
+        ? { chave: chaveDe(it.grupoNome), preparoId: it.preparoId, lido: links.MIX_LIVRE.nome, gramagem: it.gramagem, pesoLivre: true }
+        : { chave: chaveDe(it.grupoNome), preparoId: indice.has(it.preparoId) && !indice.get(it.preparoId).pesoLivre ? it.preparoId : null, lido: it.preparo?.nome || '', gramagem: it.gramagem }))
       .filter((it) => it.chave),
   })).filter((p) => p.itens.length);
 }
@@ -190,8 +197,39 @@ async function criarPronto({ clienteId, novoCliente, pratos, observacoes, criado
   return { cliente: criado.cliente, pratosAlmoco, pratosJantar, pedidos: enviados.map((e) => e.pedidoId) };
 }
 
+/**
+ * Dieta colada no "Montar agora" de um pedido que já existe (Thaís, 17/12/2026: "eu
+ * quero colocar a dieta ali"). Todos os pratos vão para a refeição daquele pedido.
+ * Se a dieta tiver outro total, o pedido passa a ter o total da dieta.
+ */
+async function preencherComDieta(token, { pratos, observacoes }) {
+  const link = await prisma.linkPedido.findUnique({ where: { token: String(token || '') } });
+  if (!link) throw erro(404, 'Pedido não encontrado.');
+  if (link.pedidoId) throw erro(409, 'Este pedido já tem cardápio. Para mudar, use Trocar sabores.');
+  if (link.expiraEm < new Date()) throw erro(410, 'Este pedido venceu. Crie um novo.');
+  const { almoco, jantar } = separarPorRefeicao((pratos || []).map((p) => ({ ...p, refeicao: 'ALMOCO' })));
+  const lista = [...almoco, ...jantar];
+  const soma = lista.reduce((s, p) => s + p.quantidade, 0);
+  if (soma < links.MIN_PRATOS || soma > links.MAX_PRATOS) throw erro(400, `O pedido vai de ${links.MIN_PRATOS} a ${links.MAX_PRATOS} pratos (a dieta tem ${soma}).`);
+  links.validarPratos(lista, await links.catalogo(), soma, OPCOES_PRONTO);
+  if (soma !== link.totalPratos) await prisma.linkPedido.update({ where: { id: link.id }, data: { totalPratos: soma } });
+  try {
+    return { ...(await links.enviar(link.token, { pratos: lista, observacoes }, OPCOES_PRONTO)), totalPratos: soma, totalAntes: link.totalPratos };
+  } catch (e) {
+    if (soma !== link.totalPratos) await prisma.linkPedido.update({ where: { id: link.id }, data: { totalPratos: link.totalPratos } }).catch(() => {});
+    throw e;
+  }
+}
+
+/** Dados do pedido para a tela de colar a dieta (o "Montar agora" abre por aqui). */
+async function pedidoParaDieta(token) {
+  const link = await prisma.linkPedido.findUnique({ where: { token: String(token || '') }, include: { cliente: { select: { id: true, nome: true } } } });
+  if (!link) throw erro(404, 'Pedido não encontrado.');
+  return { cliente: link.cliente, totalPratos: link.totalPratos, tipoRefeicao: link.tipoRefeicao, jaTemCardapio: Boolean(link.pedidoId), vencido: link.expiraEm < new Date() };
+}
+
 module.exports = {
-  MAX_FOTOS,
+  MAX_FOTOS, preencherComDieta, pedidoParaDieta,
   catalogoParaIa, normalizarLeitura, pratosDosLotes, separarPorRefeicao,
   ler, ultimoDoCliente, criarPronto,
 };

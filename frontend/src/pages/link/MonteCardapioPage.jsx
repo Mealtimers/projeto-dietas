@@ -10,7 +10,7 @@ const REFEICAO = { ALMOCO: 'almoço', JANTAR: 'jantar' };
 const LIMITE_LISTA_DIRETA = 14; // acima disso o grupo abre por família
 const TAMANHO_DO_LOTE_SUGERIDO = 5;
 const soNumero = (v) => String(v).replace(/\D/g, '').slice(0, 3);
-const descreve = (i) => (i.gramagem > 0 ? `${i.nome} ${i.gramagem} g` : i.nome);
+const descreve = (i) => (i.pesoLivre || !(i.gramagem > 0) ? i.nome : `${i.nome} ${i.gramagem} g`);
 // Assinatura do cardápio: diz se a troca mudou alguma coisa (não deixa salvar o que está igual).
 const assinar = (pratos, obs) => JSON.stringify([pratos.map((p) => [p.quantidade, p.itens.map((i) => [i.preparoId, i.gramagem])]), (obs || '').trim()]);
 
@@ -80,6 +80,12 @@ export default function MonteCardapioPage() {
     grupos.forEach((g) => g.familias.forEach((f) => f.opcoes.forEach((o) => m.set(o.id, o.nome))));
     return m;
   }, [grupos]);
+  // Mix de legumes "peso livre" (só a equipe vê): id -> gramagem que conta no custo e na produção
+  const livrePorId = useMemo(() => {
+    const m = new Map();
+    grupos.forEach((g) => g.familias.forEach((f) => f.opcoes.forEach((o) => { if (o.pesoLivre) m.set(o.id, o.gramagem); })));
+    return m;
+  }, [grupos]);
 
   if (falha) return <Centro titulo={troca ? 'Pedido indisponível' : 'Link indisponível'} texto={falha} />;
   if (!dados) return <Centro titulo={troca ? 'Abrindo o pedido' : 'Abrindo o seu cardápio'} texto="Só um instante." />;
@@ -106,8 +112,17 @@ export default function MonteCardapioPage() {
   const adicionar = () => {
     const itens = grupos
       .filter((g) => escolha[g.chave])
-      .map((g) => ({ chave: g.chave, preparoId: escolha[g.chave], nome: nomePorId.get(escolha[g.chave]), gramagem: gramas[g.chave] }));
+      .map((g) => (livrePorId.has(escolha[g.chave])
+        ? { chave: g.chave, preparoId: escolha[g.chave], nome: nomePorId.get(escolha[g.chave]), gramagem: livrePorId.get(escolha[g.chave]), pesoLivre: true }
+        : { chave: g.chave, preparoId: escolha[g.chave], nome: nomePorId.get(escolha[g.chave]), gramagem: gramas[g.chave] }));
     const antes = pratos.find((p) => p.id === editando);
+    // Prato da dieta com dois do mesmo grupo (arroz e batata): a troca mexe no primeiro e o segundo fica.
+    if (antes) {
+      const vistos = new Set();
+      for (const i of antes.itens) { if (vistos.has(i.chave)) itens.push(i); vistos.add(i.chave); }
+      const ordem = grupos.map((g) => g.chave);
+      itens.sort((a, b) => ordem.indexOf(a.chave) - ordem.indexOf(b.chave));
+    }
     const prato = { id: editando || Date.now(), codigo: antes?.codigo, quantidade: Math.min(qtd, faltam), itens };
     // trocado volta para o mesmo lugar da lista (a posição dá o número do código)
     const novos = editando ? pratos.map((p) => (p.id === editando ? prato : p)) : [...pratos, prato];
@@ -123,11 +138,11 @@ export default function MonteCardapioPage() {
   // Trocar: abre o prato na montagem já marcado, para mudar só o que o cliente pediu.
   const trocar = (p) => {
     setEditando(p.id);
-    setEscolha(Object.fromEntries(p.itens.map((i) => [i.chave, i.preparoId])));
-    setGramas((g) => ({ ...g, ...Object.fromEntries(p.itens.map((i) => [i.chave, i.gramagem])) }));
+    setEscolha(Object.fromEntries([...p.itens].reverse().map((i) => [i.chave, i.preparoId])));
+    setGramas((g) => ({ ...g, ...Object.fromEntries([...p.itens].reverse().filter((i) => !i.pesoLivre).map((i) => [i.chave, i.gramagem])) }));
     setFamilia((f) => {
       const x = { ...f };
-      for (const i of p.itens) {
+      for (const i of [...p.itens].reverse()) { // com dois do mesmo grupo, vale o primeiro
         const fam = grupos.find((g) => g.chave === i.chave)?.familias.find((ff) => ff.opcoes.some((o) => o.id === i.preparoId));
         if (fam) x[i.chave] = fam.nome;
       }
@@ -353,6 +368,16 @@ export default function MonteCardapioPage() {
           </div>
         )}
 
+        {equipe && !troca && !editando && montados === 0 && (
+          <div className="nv-card lk-sugere" style={{ marginTop: 16 }}>
+            <div>
+              <b>Tem a dieta pronta?</b>
+              <div className="nv-hint">Cole o texto ou anexe a foto da dieta e o cardápio sai montado, com a gramagem dela.</div>
+            </div>
+            <a className="nv-btn pri" href={`/cardapio-pronto?pedido=${token}`}>Colar a dieta</a>
+          </div>
+        )}
+
         {equipe && !troca && !editando && faltam > 0 && familiasProteina.length > 0 && (
           <div className="nv-card" style={{ display: 'grid', gap: 10, marginTop: 16 }}>
             <div>
@@ -386,7 +411,17 @@ export default function MonteCardapioPage() {
           </div>
         )}
 
-        {grupos.map((g) => (
+        {faltam === 0 && !editando && (
+          <div className="nv-card lk-sugere" style={{ marginTop: 16 }}>
+            <div>
+              <b>Os {total} pratos estão montados.</b>
+              <div className="nv-hint">Confira o pedido e {equipe ? 'registre' : 'envie'}.</div>
+            </div>
+            <button className="nv-btn pri" onClick={() => setTela('revisar')}>Ver pedido</button>
+          </div>
+        )}
+
+        {(faltam > 0 || editando) && grupos.map((g) => (
           <section className="lk-grupo" key={g.chave}>
             <h2>{g.titulo} {!g.obrigatorio && <span>opcional</span>}</h2>
             {!g.obrigatorio && (
@@ -435,7 +470,10 @@ export default function MonteCardapioPage() {
                 </>
               );
             })()}
-            {escolha[g.chave] && g.gramagens.some((x) => x > 0) && (
+            {escolha[g.chave] && livrePorId.has(escolha[g.chave]) && (
+              <div className="lk-gr"><small>Peso livre: a cozinha põe à vontade (conta {livrePorId.get(escolha[g.chave])} g no custo)</small></div>
+            )}
+            {escolha[g.chave] && !livrePorId.has(escolha[g.chave]) && g.gramagens.some((x) => x > 0) && (
               <div className="lk-gr">
                 <small>Quantidade no prato</small>
                 {g.gramagens.map((gr) => (
@@ -451,7 +489,7 @@ export default function MonteCardapioPage() {
           </section>
         ))}
 
-        <section className="lk-grupo">
+        {(faltam > 0 || editando) && <section className="lk-grupo">
           <h2>Quantos pratos iguais a este</h2>
           <div className="nv-card lk-qtd">
             <span className="nv-hint">{faltam > 0 ? `Faltam ${faltam} para fechar os ${total}.` : 'Quantidade combinada fechada.'}</span>
@@ -463,7 +501,7 @@ export default function MonteCardapioPage() {
           </div>
           <button className="lk-cta" onClick={adicionar} disabled={Boolean(porque)}>{editando ? 'Atualizar prato' : 'Adicionar ao pedido'}</button>
           <div className="lk-porque">{porque}</div>
-        </section>
+        </section>}
       </div>
 
       <div className="lk-barra">

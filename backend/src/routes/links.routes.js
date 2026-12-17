@@ -28,6 +28,8 @@ router.post('/', responder(async (req, res) => {
 const pronto = require('../services/cardapioPronto.service');
 router.post('/cardapio-pronto/ler', express.json({ limit: '20mb' }), responder(async (req, res) => res.json(await pronto.ler(req.body || {}))));
 router.get('/cardapio-pronto/ultimo/:clienteId', responder(async (req, res) => res.json(await pronto.ultimoDoCliente(req.params.clienteId))));
+router.get('/cardapio-pronto/pedido/:token', responder(async (req, res) => res.json(await pronto.pedidoParaDieta(req.params.token))));
+router.post('/cardapio-pronto/pedido/:token', responder(async (req, res) => res.status(201).json(await pronto.preencherComDieta(req.params.token, req.body || {}))));
 router.post('/cardapio-pronto', responder(async (req, res) => {
   const r = await pronto.criarPronto({ ...(req.body || {}), criadoPor: req.user?.usuario || null });
   if (r.cliente?.id) crmVinculo.vincularEmSegundoPlano(r.cliente.id);

@@ -35,6 +35,9 @@ function comprimir(arquivo) {
 const dataCurta = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '');
 
 export default function CardapioProntoPage() {
+  // Aberto pelo "Montar agora" de um pedido já criado (?pedido=<token>): a dieta preenche aquele pedido.
+  const tokenPedido = new URLSearchParams(window.location.search).get('pedido');
+  const [pedido, setPedido]     = useState(null);   // { cliente, totalPratos, tipoRefeicao, jaTemCardapio, vencido }
   const [clientes, setClientes] = useState([]);
   const [cliente, setCliente]   = useState(CLIENTE_VAZIO);
   const [texto, setTexto]       = useState('');
@@ -50,7 +53,14 @@ export default function CardapioProntoPage() {
   const fecharIntro = () => { setIntro(false); try { localStorage.setItem(chaveIntro, '1'); } catch { /* só fecha */ } };
 
   const carregarClientes = () => clientesApi.listar().then((res) => setClientes(res.data));
-  useEffect(() => { carregarClientes().catch(() => setErro('Não consegui carregar os clientes. Atualize a página.')); }, []);
+  useEffect(() => {
+    if (tokenPedido) {
+      linksApi.pedidoParaDieta(tokenPedido).then((res) => { setPedido(res.data); setRefeicaoPadrao(res.data.tipoRefeicao === 'JANTAR' ? 'JANTAR' : 'ALMOCO'); })
+        .catch((err) => setErro(err.response?.data?.error || 'Não consegui abrir o pedido.'));
+      return;
+    }
+    carregarClientes().catch(() => setErro('Não consegui carregar os clientes. Atualize a página.'));
+  }, [tokenPedido]);
 
   const setC = (campo) => (e) => setCliente((c) => ({ ...c, [campo]: e.target.value }));
 
@@ -90,6 +100,13 @@ export default function CardapioProntoPage() {
   const mudarItem = (i, j, campo, valor) => setLeitura((l) => ({
     ...l, pratos: l.pratos.map((p, k) => (k !== i ? p : { ...p, itens: p.itens.map((it, m) => (m === j ? { ...it, [campo]: valor } : it)) })),
   }));
+  const escolherItem = (i, j, preparoId) => setLeitura((l) => ({
+    ...l, pratos: l.pratos.map((p, k) => (k !== i ? p : { ...p, itens: p.itens.map((it, m) => {
+      if (m !== j) return it;
+      const livre = pesoLivre.has(preparoId);
+      return { ...it, preparoId, pesoLivre: livre, gramagem: livre ? pesoLivre.get(preparoId) : (it.pesoLivre ? null : it.gramagem) };
+    }) })),
+  }));
   const tirarItem = (i, j) => setLeitura((l) => ({ ...l, pratos: l.pratos.map((p, k) => (k !== i ? p : { ...p, itens: p.itens.filter((_, m) => m !== j) })) }));
   const tirarPrato = (i) => setLeitura((l) => ({ ...l, pratos: l.pratos.filter((_, k) => k !== i) }));
   const adicionarItem = (i, chave) => setLeitura((l) => ({
@@ -99,6 +116,12 @@ export default function CardapioProntoPage() {
   const opcoes = useMemo(() => {
     const m = {};
     for (const g of leitura?.grupos || []) m[g.chave] = g.familias;
+    return m;
+  }, [leitura?.grupos]);
+  // id do mix "peso livre" -> gramagem que conta no custo e na produção
+  const pesoLivre = useMemo(() => {
+    const m = new Map();
+    for (const g of leitura?.grupos || []) for (const f of g.familias) for (const o of f.opcoes) if (o.pesoLivre) m.set(o.id, o.gramagem);
     return m;
   }, [leitura?.grupos]);
 
@@ -111,9 +134,9 @@ export default function CardapioProntoPage() {
 
   const porqueNao = (() => {
     if (!leitura) return '';
-    if (!cliente.novo && !cliente.clienteId) return 'Escolha o cliente.';
-    if (cliente.novo && cliente.nome.trim().length < 3) return 'Digite o nome do cliente.';
-    if (cliente.novo && cliente.telefone.replace(/\D/g, '').length < 10) return 'Digite o WhatsApp com DDD.';
+    if (!pedido && !cliente.novo && !cliente.clienteId) return 'Escolha o cliente.';
+    if (!pedido && cliente.novo && cliente.nome.trim().length < 3) return 'Digite o nome do cliente.';
+    if (!pedido && cliente.novo && cliente.telefone.replace(/\D/g, '').length < 10) return 'Digite o WhatsApp com DDD.';
     if (!leitura.pratos.length) return 'Não há pratos.';
     for (const [i, p] of leitura.pratos.entries()) {
       if (!(Number(p.quantidade) >= 1)) return `Prato ${i + 1}: diga a quantidade.`;
@@ -128,6 +151,19 @@ export default function CardapioProntoPage() {
   const criar = async () => {
     if (porqueNao) return;
     setOcupado('criar'); setErro(null);
+    if (pedido) {
+      try {
+        await linksApi.preencherDieta(tokenPedido, {
+          observacoes,
+          pratos: leitura.pratos.map((p) => ({ quantidade: Number(p.quantidade), itens: p.itens.map((it) => ({ preparoId: it.preparoId, gramagem: Number(it.gramagem) })) })),
+        });
+        setFeito(`Cardápio de ${pedido.cliente.nome} registrado, ${total} pratos de ${pedido.tipoRefeicao === 'JANTAR' ? 'jantar' : 'almoço'}. Ele está em Pedidos, no passo Para confirmar.`);
+        setPedido((x) => ({ ...x, jaTemCardapio: true, totalPratos: total })); setLeitura(null); setTexto(''); setFotos([]); setObservacoes('');
+      } catch (err) {
+        setErro(err.response?.data?.error || 'Não consegui registrar o cardápio.');
+      } finally { setOcupado(null); }
+      return;
+    }
     try {
       const corpo = {
         observacoes,
@@ -150,12 +186,14 @@ export default function CardapioProntoPage() {
       <div className="page-content" style={{ display: 'grid', gap: 16 }}>
         <div className="nv-h">
           <div>
-            <h1>Cardápio pronto</h1>
-            <p>Para o cliente que já tem a dieta: cole o texto ou anexe a foto e o pedido sai montado.</p>
+            <h1>{pedido ? `Dieta de ${pedido.cliente.nome}` : 'Cardápio pronto'}</h1>
+            <p>{pedido
+              ? `Pedido de ${pedido.totalPratos} pratos de ${pedido.tipoRefeicao === 'JANTAR' ? 'jantar' : 'almoço'}. Cole o texto ou anexe a foto da dieta e o cardápio sai montado.`
+              : 'Para o cliente que já tem a dieta: cole o texto ou anexe a foto e o pedido sai montado.'}</p>
           </div>
         </div>
 
-        {intro && (
+        {intro && !pedido && (
           <div className="nv-card" style={{ display: 'grid', gap: 8 }}>
             <span className="nv-cap">Como funciona</span>
             <div><b>1. Cliente.</b> Escolha o cliente. Se ele sempre come o mesmo, toque em Repetir o último pedido.</div>
@@ -172,7 +210,9 @@ export default function CardapioProntoPage() {
         {erro  && <div className="nv-msg err" style={{ whiteSpace: 'pre-wrap' }}>{erro}</div>}
         {feito && <div className="nv-msg ok">{feito} <Link to="/" className="nv-link">Abrir Pedidos</Link></div>}
 
-        <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
+        {pedido?.jaTemCardapio && !feito && <div className="nv-msg err">Este pedido já tem cardápio. Para mudar, abra o pedido em Pedidos e toque em Trocar sabores.</div>}
+
+        {!pedido && !tokenPedido && <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
           <span className="nv-cap">1. Cliente</span>
           <div className="nv-form" style={{ gridTemplateColumns: cliente.novo ? '2fr 1fr 1fr' : '2fr auto' }}>
             {!cliente.novo ? (
@@ -201,14 +241,16 @@ export default function CardapioProntoPage() {
               {cliente.novo ? 'Escolher cliente já cadastrado' : 'Cliente novo'}
             </button>
           </span>
-        </div>
+        </div>}
 
-        <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
-          <span className="nv-cap">2. Cardápio</span>
+        {(!pedido || !pedido.jaTemCardapio) && <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
+          <span className="nv-cap">{pedido ? '1. Dieta' : '2. Cardápio'}</span>
           <div className="nv-field">
-            <label htmlFor="cp-texto">Cole o cardápio <span className="nv-hint">ou anexe a foto abaixo</span></label>
+            <label htmlFor="cp-texto">{pedido ? 'Cole a dieta' : 'Cole o cardápio'} <span className="nv-hint">ou anexe a foto abaixo</span></label>
             <textarea id="cp-texto" rows={7} value={texto} onChange={(e) => setTexto(e.target.value)}
-              placeholder={'Ex.:\n5x Almoço: 150g frango desfiado, 100g arroz integral, 80g feijão, 80g brócolis\n5x Jantar: 130g carne moída, 120g purê de batata, 80g legumes'} />
+              placeholder={pedido
+                ? 'Ex.:\n4x frango 130g, arroz parb 100g, batata doce 80g, legumes peso livre\n4x carne moída 120g, arroz 100g, feijão 80g, brócolis 80g'
+                : 'Ex.:\n5x Almoço: 150g frango desfiado, 100g arroz integral, 80g feijão, 80g brócolis\n5x Jantar: 130g carne moída, 120g purê de batata, 80g legumes'} />
           </div>
           <div className="nv-acoes" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -222,26 +264,33 @@ export default function CardapioProntoPage() {
                   <button type="button" className="nv-link" aria-label={`Tirar ${f.nome}`} onClick={() => setFotos((l) => l.filter((_, k) => k !== i))}>tirar</button>
                 </span>
               ))}
-              <span className="nv-hint">Sem refeição escrita, conta como</span>
-              <select value={refeicaoPadrao} onChange={(e) => setRefeicaoPadrao(e.target.value)} style={{ width: 'auto' }} aria-label="Refeição quando o cardápio não diz">
-                <option value="ALMOCO">Almoço</option><option value="JANTAR">Jantar</option>
-              </select>
+              {!pedido && <>
+                <span className="nv-hint">Sem refeição escrita, conta como</span>
+                <select value={refeicaoPadrao} onChange={(e) => setRefeicaoPadrao(e.target.value)} style={{ width: 'auto' }} aria-label="Refeição quando o cardápio não diz">
+                  <option value="ALMOCO">Almoço</option><option value="JANTAR">Jantar</option>
+                </select>
+              </>}
             </div>
             <button className="nv-btn pri" disabled={(!texto.trim() && !fotos.length) || ocupado === 'ler'} onClick={ler}>
-              {ocupado === 'ler' ? 'Lendo… (até 1 minuto)' : 'Ler cardápio'}
+              {ocupado === 'ler' ? 'Lendo… (até 1 minuto)' : pedido ? 'Ler dieta' : 'Ler cardápio'}
             </button>
           </div>
-        </div>
+        </div>}
 
         {leitura && (
           <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
-              <span className="nv-cap">3. Conferir {leitura.origem && leitura.origem !== 'leitura' ? `(${leitura.origem})` : ''}</span>
+              <span className="nv-cap">{pedido ? '2.' : '3.'} Conferir {leitura.origem && leitura.origem !== 'leitura' ? `(${leitura.origem})` : ''}</span>
               <span className="nv-hint">
                 {leitura.pratos.length} {leitura.pratos.length === 1 ? 'combinação' : 'combinações'}, {total} pratos
-                {soma.ALMOCO > 0 && soma.JANTAR > 0 ? `: ${soma.ALMOCO} de almoço e ${soma.JANTAR} de jantar` : ''}
+                {!pedido && soma.ALMOCO > 0 && soma.JANTAR > 0 ? `: ${soma.ALMOCO} de almoço e ${soma.JANTAR} de jantar` : ''}
               </span>
             </div>
+            {pedido && total > 0 && total !== pedido.totalPratos && (
+              <div className="nv-msg" style={{ background: 'var(--warn-bg)', color: 'var(--warn)', fontWeight: 500 }}>
+                O pedido foi criado com {pedido.totalPratos} pratos e a dieta tem {total}. Ao registrar, o pedido fica com {total}.
+              </div>
+            )}
             {leitura.avisos?.length > 0 && (
               <div className="nv-msg" style={{ background: 'var(--warn-bg)', color: 'var(--warn)', fontWeight: 500 }}>
                 {leitura.avisos.map((a, i) => <div key={i}>{a}</div>)}
@@ -249,7 +298,7 @@ export default function CardapioProntoPage() {
             )}
 
             {leitura.pratos.map((p, i) => {
-              const faltam = ORDEM.filter((k) => opcoes[k] && !p.itens.some((it) => it.chave === k));
+              const faltam = ORDEM.filter((k) => opcoes[k]); // dieta pode ter dois do mesmo grupo (arroz e batata)
               return (
                 <div key={i} className="cp-prato">
                   <div className="cp-prato-topo">
@@ -257,16 +306,18 @@ export default function CardapioProntoPage() {
                     <label className="cp-mini">Qtd
                       <input inputMode="numeric" value={p.quantidade} onChange={(e) => mudarPrato(i, 'quantidade', e.target.value.replace(/\D/g, ''))} aria-label={`Quantidade do prato ${i + 1}`} />
                     </label>
-                    <select value={p.refeicao} onChange={(e) => mudarPrato(i, 'refeicao', e.target.value)} aria-label={`Refeição do prato ${i + 1}`}>
-                      {Object.entries(REFEICAO).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
-                    </select>
+                    {!pedido && (
+                      <select value={p.refeicao} onChange={(e) => mudarPrato(i, 'refeicao', e.target.value)} aria-label={`Refeição do prato ${i + 1}`}>
+                        {Object.entries(REFEICAO).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                      </select>
+                    )}
                     <button type="button" className="nv-btn sm" onClick={() => tirarPrato(i)}>Tirar prato</button>
                   </div>
                   {p.itens.map((it, j) => (
                     <div key={j} className={`cp-item ${it.preparoId ? '' : 'falta'}`}>
                       <span className="nv-hint">{NOME_GRUPO[it.chave]}</span>
                       <div>
-                        <select value={it.preparoId || ''} onChange={(e) => mudarItem(i, j, 'preparoId', e.target.value || null)} aria-label={`${NOME_GRUPO[it.chave]} do prato ${i + 1}`}>
+                        <select value={it.preparoId || ''} onChange={(e) => escolherItem(i, j, e.target.value || null)} aria-label={`${NOME_GRUPO[it.chave]} do prato ${i + 1}`}>
                           <option value="">{it.lido ? `Escolha no lugar de "${it.lido}"` : 'Escolha'}</option>
                           {(opcoes[it.chave] || []).map((f) => (
                             <optgroup key={f.nome} label={f.nome}>
@@ -276,9 +327,13 @@ export default function CardapioProntoPage() {
                         </select>
                         {it.preparoId && it.lido && <div className="nv-hint" style={{ marginTop: 2 }}>no cardápio: {it.lido}</div>}
                       </div>
-                      <label className="cp-mini">
-                        <input inputMode="numeric" value={it.gramagem ?? ''} onChange={(e) => mudarItem(i, j, 'gramagem', e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')))} aria-label={`Gramagem de ${NOME_GRUPO[it.chave]} do prato ${i + 1}`} />g
-                      </label>
+                      {it.pesoLivre
+                        ? <span className="nv-hint" title={`Conta ${it.gramagem} g no custo e na produção`}>peso livre</span>
+                        : (
+                          <label className="cp-mini">
+                            <input inputMode="numeric" value={it.gramagem ?? ''} onChange={(e) => mudarItem(i, j, 'gramagem', e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')))} aria-label={`Gramagem de ${NOME_GRUPO[it.chave]} do prato ${i + 1}`} />g
+                          </label>
+                        )}
                       <button type="button" className="nv-link" onClick={() => tirarItem(i, j)}>tirar</button>
                     </div>
                   ))}
@@ -301,7 +356,7 @@ export default function CardapioProntoPage() {
               <div style={{ display: 'flex', gap: 8 }}>
                 <button className="nv-btn" onClick={() => setLeitura(null)}>Descartar</button>
                 <button className="nv-btn pri" disabled={Boolean(porqueNao) || ocupado === 'criar'} onClick={criar}>
-                  {ocupado === 'criar' ? 'Criando…' : 'Criar pedido'}
+                  {ocupado === 'criar' ? (pedido ? 'Registrando…' : 'Criando…') : pedido ? 'Registrar cardápio' : 'Criar pedido'}
                 </button>
               </div>
             </div>

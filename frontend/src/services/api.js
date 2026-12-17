@@ -150,6 +150,8 @@ export const linksApi = {
   lerCardapioPronto:   (data)      => api.post('/links/cardapio-pronto/ler', data, { timeout: 120000 }),
   ultimoCardapio:      (clienteId) => api.get(`/links/cardapio-pronto/ultimo/${clienteId}`),
   criarCardapioPronto: (data)      => api.post('/links/cardapio-pronto', data),
+  pedidoParaDieta:     (token)       => api.get(`/links/cardapio-pronto/pedido/${token}`),
+  preencherDieta:      (token, data) => api.post(`/links/cardapio-pronto/pedido/${token}`, data),
 };
 
 // Link do cliente (público, sem login)
