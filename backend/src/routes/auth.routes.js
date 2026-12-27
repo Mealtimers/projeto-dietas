@@ -136,6 +136,28 @@ router.get('/me', auth, (req, res) => {
   res.json({ ...store.sanitize(user), gerenciaAcessos: gerencia });
 });
 
+// ── Apresentações já vistas (uma vez por login, em qualquer aparelho) ──
+// Ficam na tabela Ajuste, uma linha por login: { chave: 'intros:<login>', valor: ['pedidos', ...] }
+const chaveIntros = (req) => `intros:${req.user.usuario}`;
+router.get('/intros', auth, async (req, res, next) => {
+  try {
+    const a = await require('../lib/prisma').ajuste.findUnique({ where: { chave: chaveIntros(req) } });
+    res.json({ vistas: Array.isArray(a?.valor) ? a.valor : [] });
+  } catch (e) { next(e); }
+});
+router.post('/intros', auth, async (req, res, next) => {
+  try {
+    const nome = String(req.body?.nome || '');
+    if (!/^[a-z0-9-]{2,40}$/.test(nome)) return res.status(400).json({ error: 'Apresentação inválida.' });
+    const prisma = require('../lib/prisma');
+    const chave = chaveIntros(req);
+    const a = await prisma.ajuste.findUnique({ where: { chave } });
+    const vistas = [...new Set([...(Array.isArray(a?.valor) ? a.valor : []), nome])].slice(-50);
+    await prisma.ajuste.upsert({ where: { chave }, create: { chave, valor: vistas }, update: { valor: vistas } });
+    res.json({ vistas });
+  } catch (e) { next(e); }
+});
+
 // ── CRUD Usuários (admin only) ──────────────────────────────────────
 
 router.get('/usuarios', auth, (req, res) => {

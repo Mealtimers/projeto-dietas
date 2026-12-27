@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { clientesApi } from '../../services/api';
+import { Esqueleto } from '../../components/ui';
+import '../../styles/novo.css';
 
 export default function ClienteFormPage() {
   const { id } = useParams();
@@ -63,75 +65,22 @@ export default function ClienteFormPage() {
     }
   };
 
-  if (loading) return <div className="loading">Carregando...</div>;
+  if (loading) return <div className="nv"><div className="page-content"><div className="nv-card"><Esqueleto linhas={3} /></div></div></div>;
 
+  const voltar = isEditing ? `/clientes/${id}` : '/clientes';
   return (
-    <>
-      <div className="page-header">
-        <h1>{isEditing ? 'Editar Cliente' : 'Novo Cliente'}</h1>
-        <Link to="/clientes" className="btn btn-secondary">Voltar</Link>
-      </div>
+    <div className="nv">
       <div className="page-content">
-        <div className="card">
-          {error && <div className="alert alert-error">{error}</div>}
-          <form onSubmit={handleSubmit}>
-            <div className="form-grid">
-              <div className="form-group">
-                <label className="form-label required">Nome Completo</label>
-                <input
-                  type="text"
-                  name="nome"
-                  className="form-control"
-                  value={form.nome}
-                  onChange={handleChange}
-                  placeholder="Nome completo"
-                  required
-                />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Email (opcional)</label>
-                <input
-                  type="email"
-                  name="email"
-                  className="form-control"
-                  value={form.email}
-                  onChange={handleChange}
-                  placeholder="email@exemplo.com"
-                />
-              </div>
-              <div className="form-group">
-                <label className="form-label required">Telefone</label>
-                <input
-                  type="text"
-                  name="telefone"
-                  className="form-control"
-                  value={form.telefone}
-                  onChange={handleChange}
-                  placeholder="(11) 99999-9999"
-                  required
-                />
-              </div>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Observações</label>
-              <textarea
-                name="observacoes"
-                className="form-control"
-                value={form.observacoes}
-                onChange={handleChange}
-                placeholder="Objetivos, alergias, preferências alimentares..."
-                rows={3}
-              />
-            </div>
-            <div className="form-actions">
-              <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving ? 'Salvando...' : isEditing ? 'Salvar Alterações' : 'Criar Cliente'}
-              </button>
-              <Link to="/clientes" className="btn btn-secondary">Cancelar</Link>
-            </div>
-          </form>
-        </div>
+        <div className="nv-h"><h1>{isEditing ? 'Editar cadastro' : 'Novo cliente'}</h1></div>
+        {error && <div className="nv-msg err" role="alert">{error}</div>}
+        <form className="nv-card" onSubmit={handleSubmit} style={{ display: 'grid', gap: 14, maxWidth: 560 }}>
+          <div className="nv-field"><label htmlFor="cf-nome">Nome completo</label><input id="cf-nome" name="nome" value={form.nome} onChange={handleChange} autoFocus={!isEditing} required /></div>
+          <div className="nv-field"><label htmlFor="cf-fone">WhatsApp com DDD</label><input id="cf-fone" name="telefone" inputMode="tel" value={form.telefone} onChange={handleChange} placeholder="53 99999-0000" required /></div>
+          <div className="nv-field"><label htmlFor="cf-email">E-mail <span className="nv-hint">opcional</span></label><input id="cf-email" name="email" type="email" value={form.email} onChange={handleChange} /></div>
+          <div className="nv-field"><label htmlFor="cf-obs">Observações <span className="nv-hint">opcional</span></label><textarea id="cf-obs" name="observacoes" rows={3} value={form.observacoes} onChange={handleChange} placeholder="Alergias, preferências, objetivo" /></div>
+          <div className="nv-acoes"><Link className="nv-btn" to={voltar}>Voltar</Link><button className="nv-btn pri" disabled={saving}>{saving ? 'Salvando…' : isEditing ? 'Salvar' : 'Cadastrar cliente'}</button></div>
+        </form>
       </div>
-    </>
+    </div>
   );
 }

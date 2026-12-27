@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { linksApi, clientesApi } from '../../services/api';
-import { getUser } from '../../auth';
+import { EscolherCliente, Intro, porqueCliente, useIntro } from '../../components/ui';
 import '../../styles/novo.css';
 
 // Cardápio pronto (pedido da Thaís, 15/12/2026): cola o texto ou anexa a foto do
@@ -48,9 +48,11 @@ export default function CardapioProntoPage() {
   const [ocupado, setOcupado]   = useState(null);
   const [erro, setErro]         = useState(null);
   const [feito, setFeito]       = useState(null);
-  const chaveIntro = `dietas_intro_cardapio_pronto_v1_${getUser() || 'anon'}`;
-  const [intro, setIntro]       = useState(() => { try { return !localStorage.getItem(chaveIntro); } catch { return false; } });
-  const fecharIntro = () => { setIntro(false); try { localStorage.setItem(chaveIntro, '1'); } catch { /* só fecha */ } };
+  const intro = useIntro('cardapio-pronto');
+  // Leu, repetiu ou criou: a tela vai até a resposta (no celular ela nascia fora da vista).
+  const temLeitura = Boolean(leitura);
+  useEffect(() => { if (temLeitura) document.getElementById('cp-conferir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [temLeitura]);
+  useEffect(() => { if (feito || erro) window.scrollTo({ top: 0, behavior: 'smooth' }); }, [feito, erro]);
 
   const carregarClientes = () => clientesApi.listar().then((res) => setClientes(res.data));
   useEffect(() => {
@@ -59,10 +61,10 @@ export default function CardapioProntoPage() {
         .catch((err) => setErro(err.response?.data?.error || 'Não consegui abrir o pedido.'));
       return;
     }
+    const busca = new URLSearchParams(window.location.search), id = busca.get('cliente');
+    if (id) { setCliente((c) => ({ ...c, clienteId: id })); if (busca.get('repetir')) repetir(id); }   // veio da ficha do cliente
     carregarClientes().catch(() => setErro('Não consegui carregar os clientes. Atualize a página.'));
   }, [tokenPedido]);
-
-  const setC = (campo) => (e) => setCliente((c) => ({ ...c, [campo]: e.target.value }));
 
   const anexar = async (e) => {
     const arquivos = [...(e.target.files || [])].filter((f) => f.type.startsWith('image/'));
@@ -84,10 +86,10 @@ export default function CardapioProntoPage() {
     } finally { setOcupado(null); }
   };
 
-  const repetir = async () => {
+  const repetir = async (id = cliente.clienteId) => {
     setOcupado('repetir'); setErro(null); setFeito(null);
     try {
-      const res = await linksApi.ultimoCardapio(cliente.clienteId);
+      const res = await linksApi.ultimoCardapio(id);
       if (!res.data.pratos.length) { setErro('Este cliente ainda não tem pedido com cardápio montado.'); return; }
       setLeitura({ ...res.data, origem: `último pedido, de ${dataCurta(res.data.quando)}` });
     } catch (err) {
@@ -134,9 +136,7 @@ export default function CardapioProntoPage() {
 
   const porqueNao = (() => {
     if (!leitura) return '';
-    if (!pedido && !cliente.novo && !cliente.clienteId) return 'Escolha o cliente.';
-    if (!pedido && cliente.novo && cliente.nome.trim().length < 3) return 'Digite o nome do cliente.';
-    if (!pedido && cliente.novo && cliente.telefone.replace(/\D/g, '').length < 10) return 'Digite o WhatsApp com DDD.';
+    if (!pedido && porqueCliente(cliente)) return porqueCliente(cliente);
     if (!leitura.pratos.length) return 'Não há pratos.';
     for (const [i, p] of leitura.pratos.entries()) {
       if (!(Number(p.quantidade) >= 1)) return `Prato ${i + 1}: diga a quantidade.`;
@@ -183,7 +183,7 @@ export default function CardapioProntoPage() {
 
   return (
     <div className="nv">
-      <div className="page-content" style={{ display: 'grid', gap: 16 }}>
+      <div className="page-content">
         <div className="nv-h">
           <div>
             <h1>{pedido ? `Dieta de ${pedido.cliente.nome}` : 'Cardápio pronto'}</h1>
@@ -191,60 +191,26 @@ export default function CardapioProntoPage() {
               ? `Pedido de ${pedido.totalPratos} pratos de ${pedido.tipoRefeicao === 'JANTAR' ? 'jantar' : 'almoço'}. Cole o texto ou anexe a foto da dieta e o cardápio sai montado.`
               : 'Para o cliente que já tem a dieta: cole o texto ou anexe a foto e o pedido sai montado.'}</p>
           </div>
+          {!tokenPedido && !intro.aberta && <div className="nv-acoes"><button className="nv-btn" onClick={intro.abrir}>Como funciona</button></div>}
         </div>
 
-        {intro && !pedido && (
-          <div className="nv-card" style={{ display: 'grid', gap: 8 }}>
-            <span className="nv-cap">Como funciona</span>
-            <div><b>1. Cliente.</b> Escolha o cliente. Se ele sempre come o mesmo, toque em Repetir o último pedido.</div>
-            <div><b>2. Cardápio.</b> Cole o texto (WhatsApp, planilha, dieta do nutricionista) ou anexe a foto da folha, e toque em Ler cardápio.</div>
-            <div><b>3. Conferir.</b> Cada prato aparece com a quantidade, a refeição e os itens ligados ao cardápio da fábrica, com a gramagem da dieta. O que não achei fica em amarelo para você escolher.</div>
-            <div><b>4. Criar pedido.</b> Almoço e jantar viram dois pedidos, com código, custo e etiqueta como os outros. Ele cai em Pedidos, no passo Para confirmar.</div>
-            <div className="nv-acoes" style={{ justifyContent: 'flex-start', marginTop: 4 }}>
-              <button className="nv-btn sm pri" onClick={fecharIntro}>Entendi</button>
-              <button className="nv-btn sm" onClick={fecharIntro}>Pular</button>
-            </div>
-          </div>
-        )}
-
+        {!tokenPedido && <Intro intro={intro} titulo="Pedido a partir da dieta" passos={[
+          ['Cliente', 'Escolha ou cadastre. Se ele come sempre o mesmo, toque em Repetir o último pedido.'],
+          ['Cardápio', 'Cole o texto ou anexe a foto da dieta e toque em Ler cardápio.'],
+          ['Conferir', 'Os pratos aparecem com a gramagem da dieta. O que não achei fica em amarelo para você escolher.'],
+          ['Criar pedido', 'Almoço e jantar viram dois pedidos, no passo Para confirmar.'],
+        ]} />}
         {erro  && <div className="nv-msg err" style={{ whiteSpace: 'pre-wrap' }}>{erro}</div>}
         {feito && <div className="nv-msg ok">{feito} <Link to="/" className="nv-link">Abrir Pedidos</Link></div>}
 
         {pedido?.jaTemCardapio && !feito && <div className="nv-msg err">Este pedido já tem cardápio. Para mudar, abra o pedido em Pedidos e toque em Trocar sabores.</div>}
 
         {!pedido && !tokenPedido && <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
-          <span className="nv-cap">1. Cliente</span>
-          <div className="nv-form" style={{ gridTemplateColumns: cliente.novo ? '2fr 1fr 1fr' : '2fr auto' }}>
-            {!cliente.novo ? (
-              <>
-                <div className="nv-field">
-                  <label htmlFor="cp-cliente">Cliente</label>
-                  <select id="cp-cliente" value={cliente.clienteId} onChange={setC('clienteId')}>
-                    <option value="">Escolha</option>
-                    {clientes.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
-                  </select>
-                </div>
-                <button type="button" className="nv-btn" disabled={!cliente.clienteId || ocupado === 'repetir'} onClick={repetir}>
-                  {ocupado === 'repetir' ? 'Buscando…' : 'Repetir o último pedido'}
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="nv-field"><label htmlFor="cp-nome">Nome do cliente</label><input id="cp-nome" value={cliente.nome} onChange={setC('nome')} /></div>
-                <div className="nv-field"><label htmlFor="cp-fone">WhatsApp com DDD</label><input id="cp-fone" inputMode="tel" value={cliente.telefone} onChange={setC('telefone')} placeholder="53 99999-0000" /></div>
-                <div className="nv-field"><label htmlFor="cp-email">E-mail <span className="nv-hint">opcional</span></label><input id="cp-email" inputMode="email" value={cliente.email} onChange={setC('email')} /></div>
-              </>
-            )}
-          </div>
-          <span className="nv-hint">
-            <button type="button" className="nv-link" onClick={() => setCliente((c) => ({ ...CLIENTE_VAZIO, novo: !c.novo }))}>
-              {cliente.novo ? 'Escolher cliente já cadastrado' : 'Cliente novo'}
-            </button>
-          </span>
+          <EscolherCliente clientes={clientes} valor={cliente} aoMudar={setCliente} id="cp-cliente" />
+          {cliente.clienteId && <div><button type="button" className="nv-btn" disabled={ocupado === 'repetir'} onClick={() => repetir()}>{ocupado === 'repetir' ? 'Buscando…' : 'Repetir o último pedido'}</button></div>}
         </div>}
 
         {(!pedido || !pedido.jaTemCardapio) && <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
-          <span className="nv-cap">{pedido ? '1. Dieta' : '2. Cardápio'}</span>
           <div className="nv-field">
             <label htmlFor="cp-texto">{pedido ? 'Cole a dieta' : 'Cole o cardápio'} <span className="nv-hint">ou anexe a foto abaixo</span></label>
             <textarea id="cp-texto" rows={7} value={texto} onChange={(e) => setTexto(e.target.value)}
@@ -278,9 +244,9 @@ export default function CardapioProntoPage() {
         </div>}
 
         {leitura && (
-          <div className="nv-card" style={{ display: 'grid', gap: 12 }}>
+          <div className="nv-card nv-entra" id="cp-conferir" style={{ display: 'grid', gap: 12, scrollMarginTop: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
-              <span className="nv-cap">{pedido ? '2.' : '3.'} Conferir {leitura.origem && leitura.origem !== 'leitura' ? `(${leitura.origem})` : ''}</span>
+              <span className="nv-cap">Conferir {leitura.origem && leitura.origem !== 'leitura' ? `(${leitura.origem})` : ''}</span>
               <span className="nv-hint">
                 {leitura.pratos.length} {leitura.pratos.length === 1 ? 'combinação' : 'combinações'}, {total} pratos
                 {!pedido && soma.ALMOCO > 0 && soma.JANTAR > 0 ? `: ${soma.ALMOCO} de almoço e ${soma.JANTAR} de jantar` : ''}
@@ -311,7 +277,7 @@ export default function CardapioProntoPage() {
                         {Object.entries(REFEICAO).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
                       </select>
                     )}
-                    <button type="button" className="nv-btn sm" onClick={() => tirarPrato(i)}>Tirar prato</button>
+                    <button type="button" className="nv-link" aria-label={`Tirar o prato ${i + 1}`} onClick={() => tirarPrato(i)}>Tirar</button>
                   </div>
                   {p.itens.map((it, j) => (
                     <div key={j} className={`cp-item ${it.preparoId ? '' : 'falta'}`}>
@@ -325,7 +291,7 @@ export default function CardapioProntoPage() {
                             </optgroup>
                           ))}
                         </select>
-                        {it.preparoId && it.lido && <div className="nv-hint" style={{ marginTop: 2 }}>no cardápio: {it.lido}</div>}
+                        {it.preparoId && it.lido && leitura.origem === 'leitura' && <div className="nv-hint" style={{ marginTop: 2 }}>no cardápio: {it.lido}</div>}
                       </div>
                       {it.pesoLivre
                         ? <span className="nv-hint" title={`Conta ${it.gramagem} g no custo e na produção`}>peso livre</span>

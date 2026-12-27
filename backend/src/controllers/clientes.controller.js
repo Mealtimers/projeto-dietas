@@ -79,6 +79,8 @@ const atualizar = async (req, res, next) => {
 const deletar = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const pedidos = await prisma.pedidoDieta.count({ where: { clienteId: id } });
+    if (pedidos > 0) return res.status(409).json({ error: `Este cliente tem ${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} no histórico e não pode ser excluído.` });
     await prisma.cliente.delete({ where: { id } });
     res.status(204).send();
   } catch (err) {

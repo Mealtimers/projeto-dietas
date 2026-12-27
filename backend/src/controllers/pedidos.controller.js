@@ -332,6 +332,8 @@ const atualizarStatus = async (req, res, next) => {
 
     const data = { status };
     if (observacoes !== undefined) data.observacoes = observacoes;
+    // cancelado sai da aba Dietas personalizadas do MealControl (ela mostra o que tem data de envio)
+    if (status === 'CANCELADO') { data.mealcontrolPlanningAt = null; data.mealcontrolPlanningId = null; }
 
     const atualizado = await prisma.pedidoDieta.update({
       where: { id },

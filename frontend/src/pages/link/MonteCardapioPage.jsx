@@ -1,18 +1,62 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { linkPublicoApi, linksApi } from '../../services/api';
+import { isAuthenticated } from '../../auth';
+import { Aviso, Icone, REFEICAO } from '../../components/ui';
 import '../../styles/novo.css';
 
 // Link em que o cliente monta o próprio cardápio (público, pensado para o celular).
 // O servidor é quem valida: aqui a tela só ajuda a pessoa a não errar.
 
-const REFEICAO = { ALMOCO: 'almoço', JANTAR: 'jantar' };
 const LIMITE_LISTA_DIRETA = 14; // acima disso o grupo abre por família
 const TAMANHO_DO_LOTE_SUGERIDO = 5;
 const soNumero = (v) => String(v).replace(/\D/g, '').slice(0, 3);
 const descreve = (i) => (i.pesoLivre || !(i.gramagem > 0) ? i.nome : `${i.nome} ${i.gramagem} g`);
 // Assinatura do cardápio: diz se a troca mudou alguma coisa (não deixa salvar o que está igual).
 const assinar = (pratos, obs) => JSON.stringify([pratos.map((p) => [p.quantidade, p.itens.map((i) => [i.preparoId, i.gramagem])]), (obs || '').trim()]);
+
+// Rascunho: o cliente fecha o link, volta amanhã e continua de onde parou (fica só no aparelho dele).
+const chaveRascunho = (token) => `dietas_rascunho_${token}`;
+const lerRascunho = (token) => { try { return JSON.parse(localStorage.getItem(chaveRascunho(token))); } catch { return null; } };
+const guardarRascunho = (token, dados) => { try { if (dados) localStorage.setItem(chaveRascunho(token), JSON.stringify(dados)); else localStorage.removeItem(chaveRascunho(token)); } catch { /* sem armazenamento */ } };
+
+function ListaDePratos({ pratos, acoes }) {
+  return (
+    <div className="nv-card" style={{ marginTop: 16, padding: '2px 16px' }}>
+      {pratos.map((p, i) => (
+        <div className="lk-item" key={p.id ?? i}>
+          <b>{p.quantidade}×</b>
+          <div>
+            {p.codigo && <span className="nv-cod">{p.codigo}</span>}<strong>{descreve(p.itens[0])}</strong>
+            {p.itens.length > 1 && <small>{p.itens.slice(1).map(descreve).join(', ')}</small>}
+          </div>
+          {acoes && <span className="lk-acoes">{acoes(p)}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Depois de enviar, o mesmo link mostra o que foi pedido e em que passo está.
+function Enviado({ dados, pratos }) {
+  const passos = [['recebido', 'Recebido'], ['em_producao', 'Em produção'], ['entregue', 'Entregue']];
+  const passo = dados.passo || 'recebido';
+  const onde = passos.findIndex(([c]) => c === passo);
+  if (passo === 'cancelado') return <Centro titulo="Este pedido foi cancelado" texto="Fale com quem te atendeu na Meal Time para fazer outro." />;
+  return (
+    <div className="nv lk" style={{ paddingBottom: 40 }}>
+      <div className="lk-wrap lk-tela">
+        <div className="lk-fim" style={{ marginTop: 26 }}><Icone nome="certo" tam={34} /></div>
+        <h1 tabIndex={-1}>{passo === 'recebido' ? 'Recebemos o seu cardápio' : passo === 'em_producao' ? 'Seu pedido está na cozinha' : 'Pedido entregue'}</h1>
+        {passo === 'recebido' && <p className="lk-sub">Agora a equipe te chama no WhatsApp para combinar o valor.</p>}
+        <ol className="lk-anda">{passos.map(([c, n], i) => <li key={c} className={i <= onde ? 'sim' : ''} aria-current={i === onde ? 'step' : undefined}>{n}</li>)}</ol>
+        {dados.proximo && <a className="lk-cta" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none', color: '#fff' }} href={`/monte/${dados.proximo.token}`}>Montar o {REFEICAO[dados.proximo.tipoRefeicao]}, {dados.proximo.totalPratos} pratos</a>}
+        <h2 style={{ marginTop: 24 }}>{dados.totalPratos} pratos de {REFEICAO[dados.tipoRefeicao]}</h2>
+        <ListaDePratos pratos={dados.pratos?.length ? dados.pratos : pratos} />
+      </div>
+    </div>
+  );
+}
 
 function Centro({ titulo, texto }) {
   return (
@@ -31,7 +75,8 @@ export default function MonteCardapioPage() {
   // Troca: a equipe abre o cardápio que o cliente já mandou para trocar um sabor (rota /trocar/:pedidoId).
   const troca = Boolean(pedidoId);
   // Quando é a equipe montando pelo cliente (aberto pela tela de Pedidos), mudam só os textos.
-  const equipe = troca || new URLSearchParams(window.location.search).get('equipe') === '1';
+  // Vale só para quem está logado: o cliente que puser ?equipe=1 no endereço vê a tela dele.
+  const equipe = troca || (new URLSearchParams(window.location.search).get('equipe') === '1' && isAuthenticated());
   const [dados, setDados]   = useState(null);
   const [falha, setFalha]   = useState(null);
   const [tela, setTela]     = useState('montar');      // montar | revisar | enviado
@@ -46,11 +91,41 @@ export default function MonteCardapioPage() {
   const [rodada, setRodada] = useState(0);             // muda a cada sugestão, para variar as combinações
   const [recusados, setRecusados] = useState([]);      // proteínas que o cliente tirou: a sugestão não traz de volta
   const [editando, setEditando] = useState(null);      // id do prato que está sendo trocado
+  const editandoRef = useRef(null);
   const [original, setOriginal] = useState('');        // troca: como o cardápio estava, para saber se algo mudou
   const [porProteina, setPorProteina] = useState({});  // família da proteína -> { pratos, variacoes } (equipe)
+  const [aberta, setAberta] = useState('proteina');    // qual parte do prato está aberta
+  const [comecou, setComecou] = useState(false);       // cliente: já escolheu montar prato a prato
+  const [aviso, setAviso] = useState(null);
+  const [modo, setModo] = useState('prato');           // equipe: prato | proteina
+
+  // Voltar do celular: volta UMA tela, nunca sai do link. A base é a montagem (na troca, a revisão).
+  const base = troca ? 'revisar' : 'montar';
+  const telaRef = useRef(tela); telaRef.current = tela;
+  const irPara = (nova) => {
+    if (nova !== base || editandoRef.current) {
+      const marca = nova === 'montar' ? 'editar' : nova;
+      if (window.history.state?.lk !== marca) window.history.pushState({ ...window.history.state, lk: marca }, '');
+    }
+    setTela(nova);
+    setAviso(null);
+    window.scrollTo({ top: 0 });
+  };
+  const voltar = () => window.history.back();
+  useEffect(() => {
+    const aoVoltar = (e) => {
+      if (telaRef.current === 'enviado') return;
+      const lk = e.state?.lk;
+      editandoRef.current = null; setEditando(null); setEscolha({});
+      setTela(lk === 'revisar' ? 'revisar' : base);
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('popstate', aoVoltar);
+    return () => window.removeEventListener('popstate', aoVoltar);
+  }, []);
 
   useEffect(() => {
-    const carregar = troca ? linksApi.cardapio(pedidoId) : linkPublicoApi.abrir(token, equipe);
+    const carregar = troca ? linksApi.cardapio(pedidoId) : equipe ? linksApi.montar(token) : linkPublicoApi.abrir(token);
     carregar
       .then((res) => {
         setDados(res.data);
@@ -64,10 +139,25 @@ export default function MonteCardapioPage() {
           setOriginal(assinar(atuais, res.data.observacoes || ''));
           setObs(res.data.observacoes || '');
           setTela('revisar');
+        } else if (res.data.situacao === 'aberto') {
+          const guardado = lerRascunho(token);
+          const existe = new Set(res.data.grupos.flatMap((x) => x.familias.flatMap((y) => y.opcoes.map((o) => o.id))));
+          const bons = (guardado?.pratos || []).filter((p) => p.itens?.length && p.itens.every((i) => existe.has(i.preparoId)));
+          const soma = bons.reduce((s, p) => s + p.quantidade, 0);
+          if (bons.length && soma <= res.data.totalPratos) {
+            setPratos(bons); setObs(guardado.obs || ''); setComecou(true);
+            setQtd(Math.max(Math.min(5, res.data.totalPratos - soma), 1));
+            setAviso({ texto: 'Guardamos o que você já tinha montado.' });
+          }
         }
       })
       .catch((err) => setFalha(err.response?.data?.error || (troca ? 'Não consegui abrir o pedido.' : 'Não consegui abrir o link. Confira a internet e tente de novo.')));
   }, [token, pedidoId]);
+
+  useEffect(() => {
+    if (troca || dados?.situacao !== 'aberto' || tela === 'enviado') return;
+    guardarRascunho(token, pratos.length ? { pratos, obs } : null);
+  }, [pratos, obs, dados, tela]);
 
   const grupos  = dados?.grupos || [];
   const total   = dados?.totalPratos || 0;
@@ -102,7 +192,7 @@ export default function MonteCardapioPage() {
   if (dados.situacao === 'enviado' || tela === 'enviado')
     return equipe
       ? <Centro titulo="Cardápio registrado" texto="Pode fechar esta aba. O pedido está em Para confirmar, na tela de Pedidos." />
-      : <Centro titulo="Pedido enviado" texto="Recebemos o seu cardápio. A equipe confirma o valor pelo WhatsApp antes de produzir." />;
+      : <Enviado dados={dados} pratos={pratos} />;
 
   const obrigatorioFaltando = grupos.find((g) => g.obrigatorio && !escolha[g.chave]);
   const porque = faltam === 0
@@ -130,14 +220,15 @@ export default function MonteCardapioPage() {
     setPratos(novos);
     setEscolha({});                       // a gramagem escolhida fica, para o próximo prato
     setQtd(Math.max(Math.min(5, resta), 1));
-    if (resta <= 0 || editando) setTela('revisar');
-    setEditando(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setAberta('proteina');
+    if (editando) { voltar(); return; }     // volta para a revisão, de onde a troca saiu
+    if (resta <= 0) irPara('revisar');
+    else { setAviso({ texto: `${prato.quantidade} ${prato.quantidade === 1 ? 'prato adicionado' : 'pratos adicionados'}. Faltam ${resta}.` }); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   };
 
   // Trocar: abre o prato na montagem já marcado, para mudar só o que o cliente pediu.
   const trocar = (p) => {
-    setEditando(p.id);
+    setEditando(p.id); editandoRef.current = p.id; setAberta(null);
     setEscolha(Object.fromEntries([...p.itens].reverse().map((i) => [i.chave, i.preparoId])));
     setGramas((g) => ({ ...g, ...Object.fromEntries([...p.itens].reverse().filter((i) => !i.pesoLivre).map((i) => [i.chave, i.gramagem])) }));
     setFamilia((f) => {
@@ -149,10 +240,8 @@ export default function MonteCardapioPage() {
       return x;
     });
     setQtd(p.quantidade);
-    setTela('montar');
-    window.scrollTo({ top: 0 });
+    irPara('montar');
   };
-  const desistirDaTroca = () => { setEditando(null); setEscolha({}); setTela('revisar'); };
 
   const tirar = (id) => {
     const saiu = pratos.find((p) => p.id === id);
@@ -160,6 +249,8 @@ export default function MonteCardapioPage() {
     const novos = pratos.filter((p) => p.id !== id);
     setPratos(novos);
     setQtd(Math.max(Math.min(5, total - novos.reduce((s, p) => s + p.quantidade, 0)), 1));
+    const antes = pratos;
+    setAviso({ texto: 'Prato retirado.', desfazer: () => { setPratos(antes); setRecusados((r) => r.slice(0, -1)); } });
   };
 
   const enviar = async () => {
@@ -170,7 +261,14 @@ export default function MonteCardapioPage() {
         observacoes: obs,
       };
       if (troca) await linksApi.trocarCardapio(pedidoId, corpo);
-      else await linkPublicoApi.enviar(token, corpo);
+      else if (equipe) await linksApi.registrar(token, corpo);
+      else {
+        await linkPublicoApi.enviar(token, corpo);
+        // busca de novo para saber se falta montar a outra refeição; se falhar, segue com o que tem
+        await linkPublicoApi.abrir(token).then((r) => setDados(r.data)).catch(() => {});
+      }
+      guardarRascunho(token, null);
+      setAviso(null);
       setTela('enviado');
       window.scrollTo({ top: 0 });
     } catch (err) {
@@ -237,11 +335,8 @@ export default function MonteCardapioPage() {
     setRodada(giro);
     setPorProteina({});
     setEscolha({});
-    setTela('revisar');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    irPara('revisar');
   };
-
-  const resumoItens = (itens) => itens.slice(1).map(descreve).join(', ');
 
   // Sugestão: fecha os pratos que faltam com os preparos que mais saem, em lotes de 5,
   // um preparo diferente por lote. O cliente tira o que não quiser.
@@ -273,246 +368,163 @@ export default function MonteCardapioPage() {
     setPratos([...pratos, ...novos.map(({ assinatura, ...p }) => p)]);
     setRodada((r) => r + 1);
     setEscolha({});
-    setTela('revisar');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    irPara('revisar');
   };
+
+  const plural = (n) => `${n} ${n === 1 ? 'prato' : 'pratos'}`;
+  const marca = <div className="lk-marca">Meal Time <i>Dietas</i></div>;
 
   // ── Revisão ────────────────────────────────────────────────────────────────
   if (tela === 'revisar') {
     const semMudanca = troca && assinar(pratos, obs) === original;
     return (
-      <div className="nv lk" style={{ paddingBottom: 40 }}>
-        <div className="lk-wrap">
-          <div className="lk-marca">Meal Time <i>Dietas</i></div>
-          <h1>{troca ? `Trocar sabores de ${dados.cliente}` : 'Seu pedido'}</h1>
-          <p className="lk-sub">
-            {montados} de {total} pratos em {pratos.length} {pratos.length === 1 ? 'combinação' : 'combinações'}.
-            {troca && ' Toque em Trocar no prato que o cliente quer mudar.'}
-          </p>
-          {troca && dados.emProducao && (
-            <div className="lk-recado">
-              Este pedido já está em produção. A troca refaz o somatório que a fábrica vê no MealControl;
-              se a produção já juntou o pedido no planejamento do dia, avise a cozinha.
+      <div className="nv lk" style={{ paddingBottom: 90 }}>
+        <div className="lk-wrap lk-tela" key="revisar">
+          {marca}
+          <h1>{troca ? `Trocar sabores de ${dados.cliente}` : faltam > 0 ? `Faltam ${plural(faltam)}` : equipe ? `Cardápio de ${dados.cliente}` : 'Confira o seu pedido'}</h1>
+          <p className="lk-sub">{montados} de {total} pratos de {REFEICAO[dados.tipoRefeicao] || 'refeição'}{troca && '. Toque em Trocar no prato que o cliente quer mudar'}.</p>
+          {troca && dados.emProducao && <div className="lk-recado">Este pedido já está na fábrica. Se a cozinha já juntou ele na produção do dia, avise da troca.</div>}
+
+          {pratos.length > 0 && <ListaDePratos pratos={pratos} acoes={(p) => <><button className="lk-tirar" onClick={() => trocar(p)}>Trocar</button><button className="lk-tirar" onClick={() => tirar(p.id)}>Tirar</button></>} />}
+
+          {faltam > 0 && <>
+            {podeSugerir && <button className="lk-cta" onClick={sugerir}>Completar com sugestão</button>}
+            <button className="lk-cta sec" onClick={() => { setComecou(true); setAberta('proteina'); if (troca) irPara('montar'); else voltar(); }}>Montar {faltam === 1 ? 'o que falta' : `os ${faltam} que faltam`}</button>
+          </>}
+
+          {(faltam === 0 || troca) && (
+            <div className="nv-field" style={{ marginTop: 20 }}>
+              <label htmlFor="lk-obs">Alguma observação? <span className="nv-hint">opcional</span></label>
+              <textarea id="lk-obs" rows={2} maxLength={1000} placeholder="Ex.: sem cebola no frango" value={obs} onChange={(e) => setObs(e.target.value)} />
             </div>
           )}
-
-          <div className="nv-card" style={{ marginTop: 16, padding: '4px 16px' }}>
-            {pratos.map((p) => (
-              <div className="lk-item" key={p.id}>
-                <b>{p.quantidade}×</b>
-                <div>
-                  {p.codigo && <span className="nv-cod">{p.codigo}</span>}
-                  {descreve(p.itens[0])}
-                  {p.itens.length > 1 && <small>{resumoItens(p.itens)}</small>}
-                </div>
-                <span className="lk-acoes">
-                  <button className="lk-tirar" onClick={() => trocar(p)}>Trocar</button>
-                  <button className="lk-tirar" onClick={() => tirar(p.id)}>Tirar</button>
-                </span>
-              </div>
-            ))}
-            {pratos.length === 0 && <p className="lk-sub" style={{ padding: '14px 0' }}>Nenhum prato montado ainda.</p>}
-          </div>
-
-          {faltam > 0 && (
-            <button className="lk-cta sec" onClick={() => setTela('montar')}>
-              Montar mais {faltam} {faltam === 1 ? 'prato' : 'pratos'}
+          {erroEnvio && <div className="nv-msg err" role="alert" style={{ marginTop: 14 }}>{erroEnvio}</div>}
+          {faltam === 0 && <>
+            <button className="lk-cta" onClick={enviar} disabled={enviando || pratos.length === 0 || semMudanca}>
+              {enviando ? (troca ? 'Salvando…' : 'Enviando…') : semMudanca ? 'Nada mudou ainda' : troca ? 'Salvar troca' : equipe ? 'Registrar cardápio' : 'Enviar pedido'}
             </button>
-          )}
-          {podeSugerir && (
-            <button className="lk-cta sec" onClick={sugerir}>Sugerir {faltam === total ? 'o cardápio' : 'o restante'}</button>
-          )}
-
-          <div className="lk-grupo">
-            <h2>Alguma observação <span>opcional</span></h2>
-            <textarea
-              id="lk-obs" rows={3} maxLength={1000} style={{ marginTop: 8 }}
-              placeholder="Ex.: sem cebola no frango"
-              value={obs} onChange={(e) => setObs(e.target.value)}
-            />
-          </div>
-
-          {erroEnvio && <div className="nv-msg err" style={{ marginTop: 14 }}>{erroEnvio}</div>}
-          <button className="lk-cta" onClick={enviar} disabled={faltam > 0 || enviando || pratos.length === 0 || semMudanca}>
-            {enviando ? (troca ? 'Salvando…' : 'Enviando…') : troca ? 'Salvar troca' : equipe ? 'Registrar cardápio' : 'Enviar pedido'}
-          </button>
-          <div className="lk-porque">
-            {faltam > 0
-              ? `Faltam ${faltam} ${faltam === 1 ? 'prato' : 'pratos'} para fechar os ${total} combinados.`
-              : semMudanca ? 'Nada mudou ainda.'
-              : troca ? (dados.emProducao ? 'Salvar atualiza o somatório da fábrica.' : 'Salvar refaz o custo. O pedido continua em Para confirmar.')
-              : equipe ? 'Depois de registrar, confirme o valor na tela de Pedidos.' : 'A equipe confirma o valor pelo WhatsApp antes de produzir.'}
-          </div>
+            {!troca && !equipe && <div className="lk-porque">O valor você combina no WhatsApp, antes de produzir.</div>}
+          </>}
         </div>
+        <Aviso aviso={aviso} aoFechar={() => setAviso(null)} />
       </div>
     );
   }
 
   // ── Montagem ───────────────────────────────────────────────────────────────
+  // Uma parte do prato aberta por vez: escolheu, ela fecha com a resposta e a próxima abre.
+  const escolher = (chave, id) => {
+    setEscolha((e) => ({ ...e, [chave]: id }));
+    const i = grupos.findIndex((g) => g.chave === chave);
+    const prox = editando ? null : grupos.slice(i + 1).find((g) => escolha[g.chave] === undefined);
+    setAberta(prox ? prox.chave : null);
+    setTimeout(() => document.getElementById(prox ? `sec-${prox.chave}` : 'sec-qtd')?.scrollIntoView({ behavior: 'smooth', block: prox ? 'start' : 'center' }), 60);
+  };
+  const emEdicao = pratos.find((p) => p.id === editando);
+  const inicioCliente = !equipe && !comecou && !editando && pratos.length === 0;
+  const montando = (faltam > 0 || editando) && !inicioCliente && (modo === 'prato' || editando || !equipe);
+
+  const secao = (g) => {
+    const id = escolha[g.chave];
+    const estaAberta = aberta === g.chave;
+    const todas = g.familias.flatMap((f) => f.opcoes);
+    const grande = todas.length > LIMITE_LISTA_DIRETA;
+    const fam = grande ? g.familias.find((f) => f.nome === familia[g.chave]) || g.familias[0] : null;
+    const livre = id && livrePorId.has(id);
+    return (
+      <section className={`lk-sec${estaAberta ? ' aberta' : ''}`} id={`sec-${g.chave}`} key={g.chave}>
+        <button className="lk-sec-topo" aria-expanded={estaAberta} onClick={() => setAberta(estaAberta ? null : g.chave)}>
+          <span>{id !== undefined && <small>{g.titulo}</small>}<b>{id ? nomePorId.get(id) : id === null ? `Sem ${g.titulo.toLowerCase()}` : g.titulo}</b></span>
+          <span className={`marca${id !== undefined ? ' sim' : ''}`}><Icone nome="certo" tam={16} /></span>
+        </button>
+        {estaAberta && (
+          <div className="lk-sec-corpo">
+            {grande && <div className="lk-fams">{g.familias.map((f) => <button key={f.nome} className="lk-g" aria-pressed={fam.nome === f.nome} onClick={() => setFamilia((x) => ({ ...x, [g.chave]: f.nome }))}>{f.nome}</button>)}</div>}
+            <div className="lk-ops">
+              {(grande ? fam.opcoes : todas).map((o) => <button key={o.id} className="lk-op" aria-pressed={id === o.id} onClick={() => escolher(g.chave, o.id)}>{o.nome}</button>)}
+              {!g.obrigatorio && <button className="lk-op nada" aria-pressed={id === null} onClick={() => escolher(g.chave, null)}>Sem {g.titulo.toLowerCase()}</button>}
+            </div>
+          </div>
+        )}
+        {!estaAberta && livre && <div className="lk-gramas nv-hint">A cozinha põe à vontade. Conta {livrePorId.get(id)} g no custo.</div>}
+        {!estaAberta && id && !livre && g.gramagens.filter((x) => x > 0).length > 1 && (
+          <div className="lk-gramas" role="group" aria-label={`Quantidade de ${nomePorId.get(id)}`}>
+            {g.gramagens.map((gr) => <button key={gr} className="lk-g" aria-pressed={gramas[g.chave] === gr} onClick={() => setGramas((x) => ({ ...x, [g.chave]: gr }))}>{gr} g</button>)}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   return (
     <div className="nv lk">
-      <div className="lk-wrap">
-        <div className="lk-marca">Meal Time <i>Dietas</i></div>
-        <h1>{equipe ? `Cardápio de ${dados.cliente || 'cliente'}` : dados.cliente ? `${dados.cliente}, monte seu cardápio` : 'Monte seu cardápio'}</h1>
+      <div className="lk-wrap lk-tela" key={editando ? 'editar' : inicioCliente ? 'inicio' : 'montar'}>
+        {marca}
+        <h1>{editando ? 'Trocar prato' : equipe ? `Cardápio de ${dados.cliente || 'cliente'}` : inicioCliente ? `${dados.cliente ? `${dados.cliente}, m` : 'M'}onte seu cardápio` : pratos.length ? 'Próximo prato' : 'Primeiro prato'}</h1>
         <p className="lk-sub">
-          {total} pratos de {REFEICAO[dados.tipoRefeicao] || 'refeição'}.{!troca && ' Escolha um prato, diga quantos iguais quer e repita até fechar.'}
+          {editando ? `${emEdicao?.quantidade}× ${descreve(emEdicao?.itens[0] || {})}. Toque no que quer mudar.`
+            : inicioCliente || equipe ? `São ${total} pratos de ${REFEICAO[dados.tipoRefeicao] || 'refeição'}.`
+            : 'Escolha o que vai no prato. Depois diga quantos iguais você quer.'}
         </p>
-        {dados.recado && !troca && <div className="lk-recado">{dados.recado}</div>}
-        {editando && (
-          <div className="nv-card lk-sugere">
-            <div>
-              <b>Trocando {pratos.find((p) => p.id === editando)?.quantidade}× {descreve(pratos.find((p) => p.id === editando)?.itens[0] || {})}</b>
-              <div className="nv-hint">{equipe ? 'Mude só o que o cliente pediu' : 'Mude o que quiser'} e toque em Atualizar prato.</div>
-            </div>
-            <button className="nv-btn" onClick={desistirDaTroca}>Desistir</button>
+        {dados.recado && inicioCliente && <div className="lk-recado">{dados.recado}</div>}
+
+        {inicioCliente && (
+          <div className="lk-caminhos">
+            {podeSugerir && <button className="lk-caminho pri" onClick={sugerir}><b>Quero uma sugestão</b><span>Vem pronto com os pratos que mais saem. Você troca o que quiser.</span><Icone nome="seta" /></button>}
+            <button className="lk-caminho" onClick={() => setComecou(true)}><b>Quero escolher prato por prato</b><span>Você decide a proteína e os acompanhamentos.</span><Icone nome="seta" /></button>
           </div>
         )}
 
-        {equipe && !troca && !editando && montados === 0 && (
-          <div className="nv-card lk-sugere" style={{ marginTop: 16 }}>
-            <div>
-              <b>Tem a dieta pronta?</b>
-              <div className="nv-hint">Cole o texto ou anexe a foto da dieta e o cardápio sai montado, com a gramagem dela.</div>
-            </div>
-            <a className="nv-btn pri" href={`/cardapio-pronto?pedido=${token}`}>Colar a dieta</a>
+        {equipe && !troca && !editando && faltam > 0 && (
+          <div className="nv-acoes" style={{ justifyContent: 'space-between', margin: '18px 0 4px' }}>
+            {familiasProteina.length > 0 && <div className="nv-seg"><button aria-pressed={modo === 'prato'} onClick={() => setModo('prato')}>Prato a prato</button><button aria-pressed={modo === 'proteina'} onClick={() => setModo('proteina')}>Por proteína</button></div>}
+            {montados === 0 && <a className="nv-btn" href={`/cardapio-pronto?pedido=${token}`}>Colar a dieta</a>}
           </div>
         )}
 
-        {equipe && !troca && !editando && faltam > 0 && familiasProteina.length > 0 && (
-          <div className="nv-card" style={{ display: 'grid', gap: 10, marginTop: 16 }}>
-            <div>
-              <b>Montar por proteína</b>
-              <div className="nv-hint">Diga quantos pratos de cada proteína e em quantas variações. A sugestão sai com os preparos que mais saem; depois você troca o que quiser.</div>
-            </div>
+        {equipe && !troca && !editando && modo === 'proteina' && faltam > 0 && (
+          <div className="nv-card nv-entra" style={{ display: 'grid', gap: 12, marginTop: 10 }}>
             <div className="lk-porprot">
               <span className="nv-hint">Proteína</span><span className="nv-hint">Pratos</span><span className="nv-hint">Variações</span>
               {familiasProteina.map((f) => (
                 <div key={f.nome} style={{ display: 'contents' }}>
-                  <span>{f.nome} <small className="nv-hint">({f.opcoes.length} {f.opcoes.length === 1 ? 'preparo' : 'preparos'})</small></span>
+                  <span>{f.nome} <small className="nv-hint">({f.opcoes.length})</small></span>
                   <input inputMode="numeric" aria-label={`Pratos de ${f.nome}`} value={porProteina[f.nome]?.pratos || ''} onChange={(e) => mudarProteina(f.nome, 'pratos', e.target.value)} placeholder="0" />
                   <input inputMode="numeric" aria-label={`Variações de ${f.nome}`} value={porProteina[f.nome]?.variacoes || ''} onChange={(e) => mudarProteina(f.nome, 'variacoes', e.target.value)} placeholder="-" disabled={!porProteina[f.nome]?.pratos} />
                 </div>
               ))}
             </div>
-            <div className="nv-acoes" style={{ justifyContent: 'space-between' }}>
-              <span className="nv-hint">{porqueProteina || `${somaProteina} de ${faltam === total ? total : `${faltam} que faltam`}${somaProteina < faltam ? `; os outros ${faltam - somaProteina} você monta depois` : ''}.`}</span>
-              <button className="nv-btn pri" onClick={gerarPorProteina} disabled={Boolean(porqueProteina)}>Gerar sugestão</button>
-            </div>
+            <button className="lk-cta" style={{ marginTop: 0 }} onClick={gerarPorProteina} disabled={Boolean(porqueProteina)}>Gerar sugestão</button>
+            <div className="lk-porque" style={{ marginTop: 0 }}>{porqueProteina || (somaProteina < faltam ? `${somaProteina} pratos. Os outros ${faltam - somaProteina} você monta depois.` : `${somaProteina} pratos, fecha o pedido.`)}</div>
           </div>
         )}
 
-        {podeSugerir && !editando && !equipe && (
-          <div className="nv-card lk-sugere">
-            <div>
-              <b>Prefere uma sugestão?</b>
-              <div className="nv-hint">Fechamos {faltam === total ? `os ${total} pratos` : `os ${faltam} que faltam`} com os preparos que mais saem. Você tira o que não quiser.</div>
-            </div>
-            <button className="nv-btn" onClick={sugerir}>Sugerir</button>
-          </div>
-        )}
+        {faltam === 0 && !editando && <button className="lk-cta" onClick={() => irPara('revisar')}>Conferir os {total} pratos</button>}
 
-        {faltam === 0 && !editando && (
-          <div className="nv-card lk-sugere" style={{ marginTop: 16 }}>
-            <div>
-              <b>Os {total} pratos estão montados.</b>
-              <div className="nv-hint">Confira o pedido e {equipe ? 'registre' : 'envie'}.</div>
-            </div>
-            <button className="nv-btn pri" onClick={() => setTela('revisar')}>Ver pedido</button>
-          </div>
-        )}
-
-        {(faltam > 0 || editando) && grupos.map((g) => (
-          <section className="lk-grupo" key={g.chave}>
-            <h2>{g.titulo} {!g.obrigatorio && <span>opcional</span>}</h2>
-            {!g.obrigatorio && (
-              <div className="lk-ops" style={{ marginTop: 8 }}>
-                <button
-                  className="lk-op" aria-pressed={!escolha[g.chave]}
-                  onClick={() => setEscolha((e) => ({ ...e, [g.chave]: null }))}
-                >
-                  Sem {g.titulo.toLowerCase()}
-                </button>
+        {montando && <div style={{ marginTop: 18 }}>{grupos.map(secao)}</div>}
+        {montando && (
+          <section className="lk-sec" id="sec-qtd" style={{ padding: 16 }}>
+            <div className="lk-qtd-pe">
+              <div><b style={{ fontSize: 16 }}>Quantos iguais?</b><div className="nv-hint">{editando ? `Até ${faltam}` : `Faltam ${faltam} no pedido`}</div></div>
+              <div className="lk-step">
+                <button aria-label="Um a menos" onClick={() => setQtd((q) => Math.max(q - 1, 1))} disabled={qtd <= 1}>−</button>
+                <span aria-live="polite">{Math.min(qtd, Math.max(faltam, 1))}</span>
+                <button aria-label="Um a mais" onClick={() => setQtd((q) => Math.min(q + 1, faltam))} disabled={qtd >= faltam}>+</button>
               </div>
-            )}
-            {(() => {
-              // Grupo grande: primeiro a família (Frango, Carne...), depois os preparos dela.
-              // Grupo pequeno: tudo de uma vez. A tela mostra a escolha, não o catálogo inteiro.
-              const todas = g.familias.flatMap((f) => f.opcoes);
-              const grande = todas.length > LIMITE_LISTA_DIRETA;
-              const aberta = grande ? g.familias.find((f) => f.nome === familia[g.chave]) : null;
-              const opcoes = grande ? (aberta?.opcoes || []) : todas;
-              return (
-                <>
-                  {grande && (
-                    <div className="lk-gr" style={{ marginTop: 8 }}>
-                      {g.familias.map((f) => (
-                        <button
-                          key={f.nome} className="lk-g" aria-pressed={familia[g.chave] === f.nome}
-                          onClick={() => setFamilia((x) => ({ ...x, [g.chave]: f.nome }))}
-                        >
-                          {f.nome}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {opcoes.length > 0 && (
-                    <div className="lk-ops" style={{ marginTop: 10 }}>
-                      {opcoes.map((o) => (
-                        <button
-                          key={o.id} className="lk-op" aria-pressed={escolha[g.chave] === o.id}
-                          onClick={() => setEscolha((e) => ({ ...e, [g.chave]: o.id }))}
-                        >
-                          {o.nome}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-            {escolha[g.chave] && livrePorId.has(escolha[g.chave]) && (
-              <div className="lk-gr"><small>Peso livre: a cozinha põe à vontade (conta {livrePorId.get(escolha[g.chave])} g no custo)</small></div>
-            )}
-            {escolha[g.chave] && !livrePorId.has(escolha[g.chave]) && g.gramagens.some((x) => x > 0) && (
-              <div className="lk-gr">
-                <small>Quantidade no prato</small>
-                {g.gramagens.map((gr) => (
-                  <button
-                    key={gr} className="lk-g" aria-pressed={gramas[g.chave] === gr}
-                    onClick={() => setGramas((x) => ({ ...x, [g.chave]: gr }))}
-                  >
-                    {gr} g
-                  </button>
-                ))}
-              </div>
-            )}
+            </div>
+            <button className="lk-cta" onClick={adicionar} disabled={Boolean(porque)}>{porque ? porque.replace(' para continuar.', '') : editando ? 'Salvar este prato' : `Adicionar ${plural(Math.min(qtd, Math.max(faltam, 1)))}`}</button>
           </section>
-        ))}
-
-        {(faltam > 0 || editando) && <section className="lk-grupo">
-          <h2>Quantos pratos iguais a este</h2>
-          <div className="nv-card lk-qtd">
-            <span className="nv-hint">{faltam > 0 ? `Faltam ${faltam} para fechar os ${total}.` : 'Quantidade combinada fechada.'}</span>
-            <div className="lk-step">
-              <button aria-label="Um a menos" onClick={() => setQtd((q) => Math.max(q - 1, 1))} disabled={qtd <= 1}>−</button>
-              {Math.min(qtd, Math.max(faltam, 1))}
-              <button aria-label="Um a mais" onClick={() => setQtd((q) => Math.min(q + 1, faltam))} disabled={qtd >= faltam}>+</button>
-            </div>
-          </div>
-          <button className="lk-cta" onClick={adicionar} disabled={Boolean(porque)}>{editando ? 'Atualizar prato' : 'Adicionar ao pedido'}</button>
-          <div className="lk-porque">{porque}</div>
-        </section>}
+        )}
+        {editando && <button className="lk-cta sec" onClick={voltar}>Deixar como estava</button>}
       </div>
 
-      <div className="lk-barra">
-        <div>
-          <div>
-            <b>{montados} de {total} pratos</b>
-            <small>{pratos.length} {pratos.length === 1 ? 'combinação' : 'combinações'} até aqui</small>
-          </div>
-          <button onClick={() => (editando ? desistirDaTroca() : setTela('revisar'))} disabled={pratos.length === 0}>Ver pedido</button>
+      {!inicioCliente && !editando && (
+        <div className="lk-barra">
+          <div className="trilho" style={{ maxWidth: 'none', padding: 0, margin: 0, display: 'block' }}><i style={{ transform: `scaleX(${total ? montados / total : 0})` }} /></div>
+          <div><b>{montados} de {total} pratos</b><button onClick={() => irPara('revisar')} disabled={pratos.length === 0}>Ver pedido</button></div>
         </div>
-      </div>
+      )}
+      <Aviso aviso={aviso} aoFechar={() => setAviso(null)} />
     </div>
   );
 }

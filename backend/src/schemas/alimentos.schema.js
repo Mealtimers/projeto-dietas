@@ -11,6 +11,16 @@ const criarAlimento = z.object({
   }),
 });
 
+// Editar manda só o que mudou. Sem isto, Desativar e Editar eram recusados por falta de nome e grupo.
+const atualizarAlimento = z.object({
+  body: z.object({
+    nome:                z.string().trim().min(1, 'Nome é obrigatório').max(200).optional(),
+    grupoId:             z.string().min(1).optional(),
+    ativo:               z.boolean().optional(),
+    carboidratosPor100g: z.number().min(0).optional().nullable(),
+  }),
+});
+
 const criarPreparo = z.object({
   params: z.object({ id: z.string().min(1) }),
   body: z.object({
@@ -20,4 +30,4 @@ const criarPreparo = z.object({
   }),
 });
 
-module.exports = { criarAlimento, criarPreparo };
+module.exports = { criarAlimento, atualizarAlimento, criarPreparo };

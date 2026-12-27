@@ -203,3 +203,26 @@ test('almoço e jantar: viram dois pedidos, cada parte com ao menos 1 e a soma n
   assert.throws(() => partesDoPedido({ tipoRefeicao: 'AMBOS', pratosAlmoco: 2, pratosJantar: 2 }), /somados/);
   assert.throws(() => partesDoPedido({ tipoRefeicao: 'ALMOCO', totalPratos: 3 }), /entre/);
 });
+
+// ── Upgrade geral (27/12/2026) ──
+test('o cliente revê o que mandou sem custo nem valor', () => {
+  const { oQueOClienteVe } = require('../src/services/linkPedido.service');
+  const r = oQueOClienteVe({
+    id: 'x', status: 'EM_PRODUCAO', valorTotal: 400,
+    versoes: [{ lotes: [{ quantidade: 5, itens: [{ gramagem: 120, grupoNome: 'Proteína', obs: null, preparo: { nome: 'Frango desfiado', mcCustoKg: 30 } }] }] }],
+  });
+  assert.equal(r.passo, 'em_producao');
+  assert.deepEqual(r.pratos, [{ quantidade: 5, itens: [{ nome: 'Frango desfiado', gramagem: 120 }] }]);
+  assert.ok(!/custo|valor/i.test(JSON.stringify(r)));
+});
+
+test('o catálogo do cliente não tem peso livre, então o envio público recusa', () => {
+  const { validarPratos, semPesoLivre } = require('../src/services/linkPedido.service');
+  const cat = [
+    { chave: 'proteina', gramagens: [120], familias: [{ nome: 'Frango', opcoes: [{ id: 'f', nome: 'Frango' }] }] },
+    { chave: 'legume', gramagens: [80], familias: [{ nome: 'Peso livre', opcoes: [{ id: 'm', nome: 'Mix', pesoLivre: true, gramagem: 150 }] }] },
+  ];
+  const pratos = [{ quantidade: 5, itens: [{ preparoId: 'f', gramagem: 120 }, { preparoId: 'm', gramagem: 150 }] }];
+  assert.equal(validarPratos(pratos, cat, 5)[0].itens[1].obs, 'peso livre');
+  assert.throws(() => validarPratos(pratos, semPesoLivre(cat), 5), /não está mais disponível/);
+});

@@ -1,160 +1,77 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { Suspense, useState, useEffect } from 'react';
 import { clearSession, getUser } from '../auth';
 import { solicitacoesApi } from '../services/api';
 import { usePerfil, esquecerPerfil } from '../perfil';
+import { Icone, esquecerIntros } from './ui';
+import '../styles/novo.css';
+
+const ANTIGAS = [
+  ['/painel-antigo', 'Dashboard'], ['/pedidos', 'Pedidos'], ['/aprovacoes', 'Aprovações'], ['/producao', 'Produção'], ['/solicitacoes', 'Solicitações'],
+];
 
 export default function Layout() {
   const navigate = useNavigate();
-  const usuario = getUser();
-  const [solicitacoesPendentes, setSolicitacoesPendentes] = useState(0);
-  // Menu novo (Pedidos numa tela só) aparece só para administrador por enquanto.
-  // Quem não é administrador continua vendo o menu antigo, sem mudança.
+  const { pathname } = useLocation();
+  const [solicitacoes, setSolicitacoes] = useState(0);
+  const [folha, setFolha] = useState(false);
+  // As telas novas aparecem só para administrador; os demais seguem com as telas de sempre.
   const { admin, gerenciaAcessos } = usePerfil();
 
   useEffect(() => {
-    const fetchContagem = () => {
-      solicitacoesApi.contagem()
-        .then(res => setSolicitacoesPendentes(res.data.count || 0))
-        .catch(() => {});
-    };
-    fetchContagem();
-    const interval = setInterval(fetchContagem, 30000);
-    return () => clearInterval(interval);
+    // só pergunta com a aba à vista: aba esquecida aberta não fica chamando o servidor
+    const contar = () => { if (document.visibilityState === 'visible') solicitacoesApi.contagem().then((r) => setSolicitacoes(r.data.count || 0)).catch(() => {}); };
+    contar();
+    const t = setInterval(contar, 60000);
+    return () => clearInterval(t);
   }, []);
+  useEffect(() => { setFolha(false); window.scrollTo(0, 0); }, [pathname]);
 
-  function handleLogout() {
-    clearSession();
-    esquecerPerfil();
-    navigate('/login', { replace: true });
-  }
+  const sair = () => { clearSession(); esquecerPerfil(); esquecerIntros(); navigate('/login', { replace: true }); };
+
+  const itens = admin
+    ? [['/', 'Pedidos', 'pedidos'], ['/cardapio-pronto', 'Cardápio pronto', 'dieta'], ['/clientes', 'Clientes', 'clientes'], ['/base-alimentar', 'Base Alimentar', 'base']]
+    : [['/', 'Início', 'painel'], ['/clientes', 'Clientes', 'clientes'], ['/pedidos', 'Pedidos', 'pedidos'], ['/producao', 'Produção', 'fabrica']];
+  const resto = admin
+    ? (gerenciaAcessos ? [['/acessos', 'Acessos', 'acessos']] : [])
+    : [['/base-alimentar', 'Base Alimentar', 'base'], ['/aprovacoes', 'Aprovações', 'certo'], ['/solicitacoes', 'Solicitações', 'caixa']];
+  const conta = (para) => (para === '/solicitacoes' && solicitacoes > 0 ? <span className="conta">{solicitacoes}</span> : null);
 
   return (
-    <div className="app-wrapper">
-
-      {/* ── Sidebar (desktop) ── */}
-      <aside className="sidebar">
-        <div className="sidebar-logo">
-          <div className="sidebar-brand-name">MEAL TIME</div>
-          <div className="sidebar-brand-sub">ULTRACONGELADOS</div>
-          <div className="sidebar-brand-divider" />
-        </div>
-
-        {admin ? (
-          <nav className="sidebar-nav">
-            <NavLink to="/" end className={({ isActive }) => isActive ? 'active' : ''}>Pedidos</NavLink>
-            <NavLink to="/cardapio-pronto" className={({ isActive }) => isActive ? 'active' : ''}>Cardápio pronto</NavLink>
-            <NavLink to="/clientes" className={({ isActive }) => isActive ? 'active' : ''}>Clientes</NavLink>
-            <NavLink to="/base-alimentar" className={({ isActive }) => isActive ? 'active' : ''}>Base Alimentar</NavLink>
-            {gerenciaAcessos && <NavLink to="/acessos" className={({ isActive }) => isActive ? 'active' : ''}>Acessos</NavLink>}
-            <details className="nav-antigas">
-              <summary>Telas antigas</summary>
-              <NavLink to="/painel-antigo">Dashboard</NavLink>
-              <NavLink to="/pedidos">Pedidos</NavLink>
-              <NavLink to="/aprovacoes">Aprovações</NavLink>
-              <NavLink to="/producao">Produção</NavLink>
-              <NavLink to="/solicitacoes">
-                Solicitações
-                {solicitacoesPendentes > 0 && <span className="sidebar-badge">{solicitacoesPendentes}</span>}
-              </NavLink>
+    <div className="casca">
+      <aside className="menu">
+        <div className="menu-marca">Meal Time <i>Dietas</i></div>
+        <nav aria-label="Principal">
+          {[...itens, ...resto].map(([para, nome, icone]) => <NavLink key={para} to={para} end={para === '/'}><Icone nome={icone} />{nome}{conta(para)}</NavLink>)}
+          {admin && (
+            <details>
+              <summary><Icone nome="seta" />Telas antigas</summary>
+              {ANTIGAS.map(([para, nome]) => <NavLink key={para} to={para}>{nome}{conta(para)}</NavLink>)}
             </details>
-          </nav>
-        ) : (
-          <nav className="sidebar-nav">
-            <NavLink to="/" end className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">📊</span>Dashboard
-            </NavLink>
-
-            <div className="nav-section">Cadastros</div>
-            <NavLink to="/clientes" className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">👥</span>Clientes
-            </NavLink>
-            <NavLink to="/base-alimentar" className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">🏭</span>Base Alimentar
-            </NavLink>
-
-            <div className="nav-section">Operações</div>
-            <NavLink to="/pedidos" className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">📋</span>Pedidos
-            </NavLink>
-            <NavLink to="/aprovacoes" className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">✅</span>Aprovações
-            </NavLink>
-            <NavLink to="/producao" className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">⚙️</span>Produção
-            </NavLink>
-
-            <div className="nav-section">Portal</div>
-            <NavLink to="/solicitacoes" className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">📥</span>
-              Solicitações
-              {solicitacoesPendentes > 0 && (
-                <span className="sidebar-badge">
-                  {solicitacoesPendentes}
-                </span>
-              )}
-            </NavLink>
-          </nav>
-        )}
-
-        <div className="sidebar-footer">
-          <div className="sidebar-user">👤 {usuario || 'admin'}</div>
-          <button onClick={handleLogout} className="sidebar-logout-btn">
-            🚪 Sair
-          </button>
-          <div className="sidebar-version">v1.0 · Meal Time © 2025</div>
+          )}
+        </nav>
+        <div className="menu-pe">
+          <small>{getUser() || ''}</small>
+          <button className="menu-sair" onClick={sair}><Icone nome="sair" />Sair</button>
         </div>
       </aside>
 
-      {/* ── Bottom nav (mobile) ── */}
-      {admin ? (
-        <nav className="bottom-nav">
-          <NavLink to="/" end className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-label">Pedidos</span>
-          </NavLink>
-          <NavLink to="/cardapio-pronto" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-label">Cardápio pronto</span>
-          </NavLink>
-          <NavLink to="/clientes" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-label">Clientes</span>
-          </NavLink>
-          <NavLink to="/base-alimentar" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-label">Base Alimentar</span>
-          </NavLink>
-        </nav>
-      ) : (
-        <nav className="bottom-nav">
-          <NavLink to="/" end className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-icon">📊</span>
-            <span className="bottom-nav-label">Dashboard</span>
-          </NavLink>
-          <NavLink to="/clientes" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-icon">👥</span>
-            <span className="bottom-nav-label">Clientes</span>
-          </NavLink>
-          <NavLink to="/pedidos" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-icon">📋</span>
-            <span className="bottom-nav-label">Pedidos</span>
-          </NavLink>
-          <NavLink to="/producao" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-icon">⚙️</span>
-            <span className="bottom-nav-label">Produção</span>
-          </NavLink>
-          <NavLink to="/solicitacoes" className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`}>
-            <span className="bottom-nav-icon" style={{ position: 'relative', display: 'inline-block' }}>
-              📥
-              {solicitacoesPendentes > 0 && (
-                <span className="bottom-nav-badge">{solicitacoesPendentes}</span>
-              )}
-            </span>
-            <span className="bottom-nav-label">Solicitações</span>
-          </NavLink>
-        </nav>
-      )}
+      <main className="main-content"><Suspense fallback={null}><Outlet /></Suspense></main>
 
-      <main className="main-content">
-        <Outlet />
-      </main>
+      <nav className="barra" aria-label="Principal">
+        {itens.map(([para, nome, icone]) => <NavLink key={para} to={para} end={para === '/'}><Icone nome={icone} tam={22} />{{ 'Cardápio pronto': 'Cardápio', 'Base Alimentar': 'Base' }[nome] || nome}</NavLink>)}
+        <button aria-expanded={folha} onClick={() => setFolha(true)}><Icone nome="mais" tam={22} />Mais</button>
+      </nav>
+      {folha && (
+        <div className="nv">
+          <div className="nv-veu" onClick={() => setFolha(false)} />
+          <div className="folha" role="dialog" aria-label="Mais opções">
+            {resto.map(([para, nome, icone]) => <NavLink key={para} to={para}><Icone nome={icone} />{nome}{conta(para)}</NavLink>)}
+            {admin && ANTIGAS.map(([para, nome]) => <NavLink key={para} to={para} style={{ color: '#6f6f69' }}><Icone nome="seta" />{nome} (tela antiga)</NavLink>)}
+            <button onClick={sair}><Icone nome="sair" />Sair</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

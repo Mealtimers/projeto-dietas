@@ -459,6 +459,52 @@ async function cancelar(id) {
   await prisma.linkPedido.delete({ where: { id } });
 }
 
+/** Link vencido volta a valer por mais 7 dias, com o mesmo endereço que o cliente já tem. */
+async function renovar(id) {
+  const link = await prisma.linkPedido.findUnique({ where: { id }, select: { pedidoId: true, expiraEm: true } });
+  if (!link) throw erro(404, 'Link não encontrado.');
+  if (link.pedidoId) throw erro(400, 'O cliente já enviou o pedido por este link.');
+  const expiraEm = new Date(Date.now() + VALIDADE_PADRAO_DIAS * 24 * 60 * 60 * 1000);
+  await prisma.linkPedido.update({ where: { id }, data: { expiraEm } });
+  return { ok: true, expiraEm };
+}
+
+/**
+ * Cancela o pedido. A aba Dietas personalizadas do MealControl mostra toda ordem com
+ * data de envio, sem olhar a situação: por isso o cancelamento também tira essa data,
+ * senão a cozinha continua vendo (e pode produzir) um pedido cancelado.
+ */
+const TIRA_DA_FABRICA = { mealcontrolPlanningAt: null, mealcontrolPlanningId: null };
+async function cancelarPedido(pedidoId) {
+  const pedido = await prisma.pedidoDieta.findUnique({ where: { id: String(pedidoId || '') }, select: { id: true, status: true } });
+  if (!pedido) throw erro(404, 'Pedido não encontrado.');
+  if (['CONCLUIDO', 'CANCELADO'].includes(pedido.status)) throw erro(400, 'Este pedido já foi encerrado.');
+  await prisma.$transaction([
+    prisma.ordemProducao.updateMany({ where: { pedidoId: pedido.id }, data: { status: 'CANCELADA' } }),
+    prisma.pedidoDieta.update({ where: { id: pedido.id }, data: { status: 'CANCELADO', ...TIRA_DA_FABRICA } }),
+  ]);
+  return { ok: true, estavaNaFabrica: pedido.status === 'EM_PRODUCAO' };
+}
+
+/** Desfazer do aviso da tela: "cancelado" volta para confirmar, "entregue" volta para produção. */
+async function desfazer(pedidoId, de) {
+  const pedido = await prisma.pedidoDieta.findUnique({ where: { id: String(pedidoId || '') }, include: { ordemProducao: { select: { id: true } } } });
+  if (!pedido) throw erro(404, 'Pedido não encontrado.');
+  if (de === 'cancelado' && pedido.status === 'CANCELADO') {
+    const temCardapio = await prisma.loteCardapio.count({ where: { versao: { pedidoId: pedido.id, ativo: true } } });
+    await prisma.pedidoDieta.update({ where: { id: pedido.id }, data: { status: temCardapio ? 'GERADO' : 'PENDENTE' } });
+    return { ok: true };
+  }
+  if (de === 'entregue' && pedido.status === 'CONCLUIDO') {
+    await prisma.$transaction([
+      ...(pedido.ordemProducao ? [prisma.ordemProducao.update({ where: { pedidoId: pedido.id }, data: { status: 'EM_ANDAMENTO' } })] : []),
+      prisma.pedidoDieta.update({ where: { id: pedido.id }, data: { status: 'EM_PRODUCAO' } }),
+    ]);
+    return { ok: true };
+  }
+  throw erro(400, 'O pedido já mudou de passo e não dá mais para desfazer.');
+}
+
 /**
  * Passo 3: a vendedora confirma e põe o valor. Aprova, monta o somatório da
  * produção e deixa a ordem disponível na aba Dietas personalizadas do MealControl.
@@ -630,14 +676,37 @@ async function trocarPratos(pedidoId, { pratos, observacoes }) {
 // ── Lado do cliente (público) ────────────────────────────────────────────────
 const primeiroNome = (nome) => String(nome || '').trim().split(/\s+/)[0] || '';
 
+/** Função pura: o cliente revê o que mandou e em que passo está. Sem custo e sem valor. */
+function oQueOClienteVe(pedido) {
+  const passo = { EM_PRODUCAO: 'em_producao', CONCLUIDO: 'entregue', CANCELADO: 'cancelado' }[pedido?.status] || 'recebido';
+  const pratos = (resumoDoPedido(pedido)?.pratos || []).map((p) => ({
+    quantidade: p.quantidade,
+    itens: p.itens.map((i) => ({ nome: i.nome, gramagem: i.gramagem, ...(i.pesoLivre ? { pesoLivre: true } : {}) })),
+  }));
+  return { passo, pratos };
+}
+
+/** Almoço e jantar nascem juntos: quem mandou um recebe o caminho para montar o outro. */
+async function outraRefeicao(link) {
+  const irmao = await prisma.linkPedido.findFirst({
+    where: {
+      clienteId: link.clienteId, id: { not: link.id }, pedidoId: null, tipoRefeicao: { not: link.tipoRefeicao },
+      expiraEm: { gt: new Date() },
+      createdAt: { gte: new Date(link.createdAt.getTime() - 10000), lte: new Date(link.createdAt.getTime() + 10000) },
+    },
+    select: { token: true, tipoRefeicao: true, totalPratos: true },
+  });
+  return irmao || null;
+}
+
 async function abrir(token, { equipe = false } = {}) {
   const link = await prisma.linkPedido.findUnique({
     where: { token: String(token || '') },
-    include: { cliente: { select: { nome: true } }, pedido: { select: { status: true } } },
+    include: { cliente: { select: { nome: true } }, pedido: { select: PEDIDO_DA_LISTA } },
   });
   if (!link) throw erro(404, 'Link não encontrado. Peça um novo para quem te atendeu.');
   const base = { cliente: primeiroNome(link.cliente.nome), totalPratos: link.totalPratos, tipoRefeicao: link.tipoRefeicao, recado: link.recado };
-  if (link.pedidoId) return { ...base, situacao: 'enviado' };
+  if (link.pedidoId) return { ...base, situacao: 'enviado', ...oQueOClienteVe(link.pedido), proximo: await outraRefeicao(link) };
   if (link.expiraEm < new Date()) return { ...base, situacao: 'expirado' };
   if (!link.abertoEm && !equipe) await prisma.linkPedido.update({ where: { id: link.id }, data: { abertoEm: new Date() } });
   const cheio = await catalogo();
@@ -645,14 +714,15 @@ async function abrir(token, { equipe = false } = {}) {
   return { ...base, situacao: 'aberto', expiraEm: link.expiraEm, grupos, sugestao: await sugestao(grupos) };
 }
 
-// opcoes só vem de dentro do sistema (cardápio pronto); a rota pública passa só os dois primeiros.
-async function enviar(token, { pratos, observacoes }, opcoes = {}) {
+// opcoes só vem de dentro do sistema: a rota do cliente manda { publico: true } e não aceita peso livre.
+async function enviar(token, { pratos, observacoes }, { publico = false, ...opcoes } = {}) {
   const link = await prisma.linkPedido.findUnique({ where: { token: String(token || '') } });
   if (!link) throw erro(404, 'Link não encontrado. Peça um novo para quem te atendeu.');
   if (link.pedidoId) throw erro(409, 'Este pedido já foi enviado.');
   if (link.expiraEm < new Date()) throw erro(410, 'Este link venceu. Peça um novo para quem te atendeu.');
 
-  const lotes = validarPratos(pratos, await catalogo(), link.totalPratos, opcoes);
+  const cheio = await catalogo();
+  const lotes = validarPratos(pratos, publico ? semPesoLivre(cheio) : cheio, link.totalPratos, opcoes);
   const obs = String(observacoes || '').trim().slice(0, 1000);
 
   const pedido = await prisma.$transaction(async (tx) => {
@@ -683,6 +753,6 @@ module.exports = {
   GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS, GRAMAGEM_LIVRE, ORDEM_GRUPOS, MIX_LIVRE, semPesoLivre, ehPesoLivre,
   catalogo, montarCatalogo, ordemDaSugestao, validarPratos, partesDoPedido, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
   custoDoPrato, custoComEmbalagem, codigosDosPedidos, completarCatalogo, mesmoTelefone,
-  confirmarPedido, entregarPedido, cardapioDoPedido, trocarPratos,
+  confirmarPedido, entregarPedido, cancelarPedido, desfazer, renovar, cardapioDoPedido, trocarPratos, oQueOClienteVe,
   criar, listar, cancelar, confirmar, entregar, abrir, enviar,
 };

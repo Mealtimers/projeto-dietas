@@ -18,7 +18,8 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    const toast = getGlobalToast();
+    // as telas novas mostram o próprio erro: sem aviso em dobro
+    const toast = /^\/(links|alimentos|clientes|auth)/.test(err.config?.url || '') ? null : getGlobalToast();
     const status = err.response?.status;
     const data   = err.response?.data;
 
@@ -57,6 +58,7 @@ export const gruposApi = {
 
 export const alimentosApi = {
   listar: (grupoId) => api.get('/alimentos', { params: grupoId ? { grupoId } : {} }),
+  listarTodos: () => api.get('/alimentos', { params: { todos: 1 } }),
   buscar: (id) => api.get(`/alimentos/${id}`),
   criar: (data) => api.post('/alimentos', data),
   atualizar: (id, data) => api.put(`/alimentos/${id}`, data),
@@ -123,7 +125,7 @@ export const solicitacoesApi = {
 };
 
 // API pública do portal (sem auth)
-const portalApi = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api' });
+const portalApi = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api', timeout: 30000 });
 export const portalPublicApi = {
   opcoes:    ()     => portalApi.get('/portal/opcoes'),
   solicitar: (data) => portalApi.post('/portal/solicitar', data),
@@ -131,6 +133,8 @@ export const portalPublicApi = {
 
 export const authApi = {
   eu: () => api.get('/auth/me'),
+  intros:    () => api.get('/auth/intros'),
+  introVista: (nome) => api.post('/auth/intros', { nome }),
   usuarios:      () => api.get('/auth/usuarios'),
   criarUsuario:  (dados) => api.post('/auth/usuarios', dados),
   editarUsuario: (id, dados) => api.put(`/auth/usuarios/${id}`, dados),
@@ -145,6 +149,12 @@ export const linksApi = {
   entregar:  (id)       => api.post(`/links/${id}/entregar`),
   confirmarPedido: (pedidoId, data) => api.post(`/links/pedido/${pedidoId}/confirmar`, data),
   entregarPedido:  (pedidoId)       => api.post(`/links/pedido/${pedidoId}/entregar`),
+  cancelarPedido:  (pedidoId)       => api.post(`/links/pedido/${pedidoId}/cancelar`),
+  desfazer:        (pedidoId, de)   => api.post(`/links/pedido/${pedidoId}/desfazer`, { de }),
+  renovar:   (id)       => api.post(`/links/${id}/renovar`),
+  // Montar agora (equipe logada)
+  montar:       (token)       => api.get(`/links/montar/${token}`),
+  registrar:    (token, data) => api.post(`/links/montar/${token}`, data),
   cardapio:        (pedidoId)       => api.get(`/links/pedido/${pedidoId}/cardapio`),
   trocarCardapio:  (pedidoId, data) => api.put(`/links/pedido/${pedidoId}/cardapio`, data),
   lerCardapioPronto:   (data)      => api.post('/links/cardapio-pronto/ler', data, { timeout: 120000 }),
@@ -156,7 +166,7 @@ export const linksApi = {
 
 // Link do cliente (público, sem login)
 export const linkPublicoApi = {
-  abrir:  (token, equipe) => portalApi.get(`/link/${token}`, equipe ? { params: { equipe: 1 } } : undefined),
+  abrir:  (token) => portalApi.get(`/link/${token}`),
   enviar: (token, data) => portalApi.post(`/link/${token}/enviar`, data),
 };
 

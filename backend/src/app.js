@@ -4,6 +4,7 @@ const fs          = require('fs');
 const express     = require('express');
 const cors        = require('cors');
 const helmet      = require('helmet');
+const compression = require('compression');
 const rateLimit   = require('express-rate-limit');
 const routes       = require('./routes/index');
 const authRoutes   = require('./routes/auth.routes');
@@ -25,19 +26,39 @@ app.set('trust proxy', 1);
 
 // ── Segurança ────────────────────────────────────────────────────
 app.use(helmet({
-  contentSecurityPolicy: false,   // desabilita CSP — o frontend usa inline scripts do Vite
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+      imgSrc: ["'self'", 'data:', 'blob:'],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'"],
+    },
+  },
   crossOriginEmbedderPolicy: false,
 }));
+app.use((req, res, next) => { res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()'); next(); });
+app.use(compression());
 
 const allowedOrigins = process.env.CORS_ORIGINS
   ? process.env.CORS_ORIGINS.split(',').map(o => o.trim())
-  : null; // null = aceita qualquer origem (dev ou quando não configurado)
+  : null;
+// Sem lista configurada: em produção só o próprio site (que não precisa de CORS); no
+// computador de quem desenvolve, qualquer origem. As outras telas da Meal Time falam
+// com esta API de servidor para servidor, sem passar pelo navegador.
+const emProducao = process.env.NODE_ENV === 'production' || Boolean(process.env.RAILWAY_ENVIRONMENT);
 
 app.use(cors({
   origin(origin, cb) {
-    // Sem lista configurada → aceita tudo (mesma origem ou dev)
-    if (!allowedOrigins || !origin || allowedOrigins.includes(origin)) return cb(null, true);
-    cb(new Error('Origem não permitida pelo CORS'));
+    if (!origin) return cb(null, true);
+    // false = responde sem liberar a leitura para o outro site (não derruba a chamada do próprio site)
+    cb(null, allowedOrigins ? allowedOrigins.includes(origin) : !emProducao);
   },
   credentials: true,
 }));
@@ -53,6 +74,8 @@ const possibleDistPaths = [
 const frontendDist = possibleDistPaths.find(p => fs.existsSync(path.join(p, 'index.html'))) || possibleDistPaths[0];
 console.log('Frontend dist path:', frontendDist, '| exists:', fs.existsSync(path.join(frontendDist, 'index.html')));
 
+// Arquivo com o código no nome (assets/index-ab12.js) nunca muda: o navegador guarda por 1 ano.
+app.use('/assets', express.static(path.join(frontendDist, 'assets'), { immutable: true, maxAge: '1y', fallthrough: true }));
 app.use(express.static(frontendDist));
 
 // Foto do cardápio pronto vem em base64: essa rota lê o corpo maior por conta
@@ -80,6 +103,12 @@ const loginLimiter = rateLimit({
 
 // Rotas públicas (login com rate limiter restritivo, demais rotas auth sem limiter extra)
 app.use('/api/auth/login', loginLimiter);
+// O código de recuperação tem 6 números: sem limite, dá para adivinhar tentando.
+const recuperacaoLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Muitas tentativas. Tente novamente em 15 minutos.' },
+});
+app.use(['/api/auth/recover', '/api/auth/reset'], recuperacaoLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/portal', portalRoutes);
 app.use('/api/link', require('./routes/linkPublico.routes')); // link do cliente (público, por código)
@@ -91,6 +120,8 @@ app.use(errorHandler);
 
 // Catch-all: qualquer rota que NÃO seja /api retorna index.html (SPA routing)
 app.get('*', (req, res) => {
+  // Arquivo antigo de uma versão que já saiu do ar: 404, e não a página inicial no lugar do código
+  if (req.path.startsWith('/assets/')) return res.status(404).end();
   const indexPath = path.join(frontendDist, 'index.html');
   if (fs.existsSync(indexPath)) {
     res.sendFile(indexPath);

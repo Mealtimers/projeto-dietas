@@ -1,28 +1,37 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { isAuthenticated } from './auth';
 import { ToastProvider, useToast, setGlobalToast } from './components/Toast';
 import Layout from './components/Layout';
-import LoginPage from './pages/LoginPage';
-import Dashboard from './pages/Dashboard';
-import ClientesPage from './pages/clientes/ClientesPage';
-import ClienteFormPage from './pages/clientes/ClienteFormPage';
-import ClienteDetalhePage from './pages/clientes/ClienteDetalhePage';
-import BaseAlimentarPage from './pages/base/BaseAlimentarPage';
-import AcessosPage from './pages/AcessosPage';
-import PedidosPage from './pages/pedidos/PedidosPage';
-import PedidoFormPage from './pages/pedidos/PedidoFormPage';
-import PedidoDetalhePage from './pages/pedidos/PedidoDetalhePage';
-import AprovacoesPage from './pages/AprovacoesPage';
-import ProducaoPage from './pages/ProducaoPage';
-import ProducaoDetalhePage from './pages/ProducaoDetalhePage';
-import PortalPage from './pages/portal/PortalPage';
-import SolicitacoesPage from './pages/solicitacoes/SolicitacoesPage';
-import SolicitacaoDetalhePage from './pages/solicitacoes/SolicitacaoDetalhePage';
-import LinksPage from './pages/link/LinksPage';
-import CardapioProntoPage from './pages/link/CardapioProntoPage';
-import MonteCardapioPage from './pages/link/MonteCardapioPage';
 import { usePerfil } from './perfil';
+
+// Cada tela é baixada quando é aberta: o cliente que abre o link não baixa o sistema da equipe.
+// Se saiu versão nova com a aba aberta, o arquivo antigo não existe mais: recarrega uma vez.
+const tela = (baixar) => lazy(() => baixar().then((m) => { sessionStorage.removeItem('dietas_recarregou'); return m; }).catch((e) => {
+  if (sessionStorage.getItem('dietas_recarregou')) throw e;
+  sessionStorage.setItem('dietas_recarregou', '1');
+  window.location.reload();
+  return new Promise(() => {});
+}));
+const LoginPage = tela(() => import('./pages/LoginPage'));
+const Dashboard = tela(() => import('./pages/Dashboard'));
+const ClientesPage = tela(() => import('./pages/clientes/ClientesPage'));
+const ClienteFormPage = tela(() => import('./pages/clientes/ClienteFormPage'));
+const ClienteDetalhePage = tela(() => import('./pages/clientes/ClienteDetalhePage'));
+const BaseAlimentarPage = tela(() => import('./pages/base/BaseAlimentarPage'));
+const AcessosPage = tela(() => import('./pages/AcessosPage'));
+const PedidosPage = tela(() => import('./pages/pedidos/PedidosPage'));
+const PedidoFormPage = tela(() => import('./pages/pedidos/PedidoFormPage'));
+const PedidoDetalhePage = tela(() => import('./pages/pedidos/PedidoDetalhePage'));
+const AprovacoesPage = tela(() => import('./pages/AprovacoesPage'));
+const ProducaoPage = tela(() => import('./pages/ProducaoPage'));
+const ProducaoDetalhePage = tela(() => import('./pages/ProducaoDetalhePage'));
+const PortalPage = tela(() => import('./pages/portal/PortalPage'));
+const SolicitacoesPage = tela(() => import('./pages/solicitacoes/SolicitacoesPage'));
+const SolicitacaoDetalhePage = tela(() => import('./pages/solicitacoes/SolicitacaoDetalhePage'));
+const LinksPage = tela(() => import('./pages/link/LinksPage'));
+const CardapioProntoPage = tela(() => import('./pages/link/CardapioProntoPage'));
+const MonteCardapioPage = tela(() => import('./pages/link/MonteCardapioPage'));
 
 // Tela inicial: administrador cai direto em Pedidos (tela única); os demais seguem no Dashboard antigo.
 function Inicio() {
@@ -62,6 +71,7 @@ export default function App() {
     <BrowserRouter>
       <ToastProvider>
         <AppShell>
+          <Suspense fallback={null}>
           <Routes>
             {/* Rotas públicas */}
             <Route path="/login" element={<LoginPage />} />
@@ -101,6 +111,7 @@ export default function App() {
               <Route path="*" element={<Navigate to="/" />} />
             </Route>
           </Routes>
+          </Suspense>
         </AppShell>
       </ToastProvider>
     </BrowserRouter>

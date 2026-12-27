@@ -2,14 +2,14 @@ const prisma = require('../lib/prisma');
 
 const listar = async (req, res, next) => {
   try {
-    const { grupoId } = req.query;
+    const { grupoId, todos } = req.query; // todos=1: traz também os preparos desativados (tela Base Alimentar)
     const where = grupoId ? { grupoId } : {};
     const alimentos = await prisma.alimentoBase.findMany({
       where,
       orderBy: { nome: 'asc' },
       include: {
         grupo: { select: { id: true, nome: true } },
-        preparos: { where: { ativo: true }, orderBy: { nome: 'asc' } },
+        preparos: { ...(todos === '1' ? {} : { where: { ativo: true } }), orderBy: { nome: 'asc' } },
       },
     });
     res.json(alimentos);

@@ -116,12 +116,12 @@ export function LinkModal({ preparo, onClose, onSaved }) {
       }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
           <div>
-            <div style={{ fontWeight: 700, fontSize: '1rem' }}>Vincular com Meal Control</div>
+            <div style={{ fontWeight: 700, fontSize: '1rem' }}>Ligar à ficha do MealControl</div>
             <div style={{ fontSize: '0.85rem', color: 'var(--gray-500)', marginTop: 2 }}>
               Preparo: <b>{preparo.nome}</b>
             </div>
           </div>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>✕</button>
+          <button className="btn btn-sm btn-ghost" onClick={onClose} aria-label="Fechar">Fechar</button>
         </div>
 
         {preparo.mealcontrolRecipeId && (
@@ -142,7 +142,7 @@ export function LinkModal({ preparo, onClose, onSaved }) {
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
             autoFocus
-            style={{ flex: 1 }}
+            style={{ flex: 1, fontSize: 16 }}
           />
           <button
             className="btn btn-sm btn-outline"
@@ -150,11 +150,8 @@ export function LinkModal({ preparo, onClose, onSaved }) {
             disabled={refreshing || loading}
             title="Buscar receitas atualizadas do Meal Control (invalida cache)"
           >
-            {refreshing ? '…' : '🔄'}
+            {refreshing ? 'Atualizando…' : 'Atualizar'}
           </button>
-        </div>
-        <div style={{ fontSize: '0.72rem', color: 'var(--gray-400)', marginBottom: 8 }}>
-          {recipes.length} receita(s) · cache 30s · clique 🔄 pra forçar atualização
         </div>
 
         {error && <div className="alert alert-error" style={{ marginBottom: 10 }}>{error}</div>}
@@ -163,7 +160,7 @@ export function LinkModal({ preparo, onClose, onSaved }) {
           {loading && <div style={{ padding: 16, color: 'var(--gray-500)' }}>Carregando receitas…</div>}
           {!loading && filtradas.length === 0 && (
             <div style={{ padding: 16, color: 'var(--gray-500)', fontSize: '0.9rem' }}>
-              Nenhuma receita encontrada com "{busca}". Digite outra busca ou marque como sem vínculo.
+              Nenhuma receita encontrada com "{busca}". Tente outro nome.
             </div>
           )}
           {!loading && filtradas.map((r) => {
@@ -188,24 +185,24 @@ export function LinkModal({ preparo, onClose, onSaved }) {
                 </div>
                 <button
                   className="btn btn-sm btn-success"
-                  style={{ padding: '3px 10px', fontSize: '0.75rem' }}
+                  style={{ padding: '6px 12px', fontSize: '0.82rem', minHeight: 36 }}
                   onClick={() => vincular(r, false)}
                   disabled={saving}
                   title="Vincular como receita exata"
                 >
-                  ✓ Exato
+                  É esta
                 </button>
                 <button
                   className="btn btn-sm"
                   style={{
-                    padding: '3px 10px', fontSize: '0.75rem',
+                    padding: '6px 12px', fontSize: '0.82rem', minHeight: 36,
                     background: '#fef3c7', border: '1px solid #f59e0b', color: '#92400e',
                   }}
                   onClick={() => vincular(r, true)}
                   disabled={saving}
                   title="Vincular como representativo (aproximação)"
                 >
-                  ≈ Representativo
+                  Parecida
                 </button>
               </div>
             );
