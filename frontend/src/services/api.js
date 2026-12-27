@@ -77,7 +77,7 @@ export const mealcontrolApi = {
 };
 
 export const preparosApi = {
-  listar: () => api.get('/preparos'),
+  listar: () => api.get('/preparos', { params: { ativos: 1 } }),
 };
 
 export const clientesApi = {
