@@ -1,17 +1,22 @@
 const prisma = require('../lib/prisma');
 const ordemProducaoService = require('../services/ordemProducao.service');
+const { codigosPorPedido } = require('../services/linkPedido.service');
 
 const listar = async (req, res, next) => {
   try {
-    const ordens = await prisma.ordemProducao.findMany({
-      orderBy: { createdAt: 'desc' },
-      include: {
-        pedido: {
-          include: { cliente: { select: { id: true, nome: true } } },
+    const [ordens, codigos] = await Promise.all([
+      prisma.ordemProducao.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          pedido: {
+            include: { cliente: { select: { id: true, nome: true } } },
+          },
         },
-      },
-    });
-    res.json(ordens);
+      }),
+      codigosPorPedido(),
+    ]);
+    // códigos na mesma ordem do mapa de montagem: a fábrica põe na etiqueta e na folha
+    res.json(ordens.map((o) => ({ ...o, codigos: codigos.get(o.pedidoId) || [] })));
   } catch (err) {
     next(err);
   }

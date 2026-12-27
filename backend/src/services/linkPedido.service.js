@@ -452,6 +452,11 @@ function codigosDosPedidos(pedidos) {
   return saida;
 }
 
+/** Código de cada combinação dos pedidos abertos, por pedido: vai junto na ordem para a fábrica. */
+async function codigosPorPedido() {
+  return new Map((await listar()).filter((l) => l.pedido).map((l) => [l.pedido.id, l.pedido.pratos.map((p) => p.codigo || null)]));
+}
+
 async function cancelar(id) {
   const link = await prisma.linkPedido.findUnique({ where: { id }, select: { pedidoId: true } });
   if (!link) throw erro(404, 'Link não encontrado.');
@@ -539,6 +544,9 @@ async function confirmarPedido(pedidoId, { valorTotal }) {
   if (!pedido.ordemProducao) {
     try { await ordemProducaoService.gerarOrdem(pedido.id); }
     catch (e) { if (e.code !== 'ORDEM_DUPLICADA') throw e; }
+  } else if (pedido.status !== 'EM_PRODUCAO') {
+    // pedido cancelado e reaberto: a ordem já existia e os sabores podem ter mudado no meio
+    await ordemProducaoService.recalcularOrdem(pedido.id);
   }
   const agora = new Date();
   await prisma.$transaction([
@@ -752,7 +760,7 @@ async function enviar(token, { pratos, observacoes }, { publico = false, ...opco
 module.exports = {
   GRUPOS, MIN_PRATOS, MAX_PRATOS, VALIDADE_PADRAO_DIAS, GRAMAGEM_LIVRE, ORDEM_GRUPOS, MIX_LIVRE, semPesoLivre, ehPesoLivre,
   catalogo, montarCatalogo, ordemDaSugestao, validarPratos, partesDoPedido, validarClienteNovo, etapaDe, etapaDoPedido, custoPelaFicha,
-  custoDoPrato, custoComEmbalagem, codigosDosPedidos, completarCatalogo, mesmoTelefone,
+  custoDoPrato, custoComEmbalagem, codigosDosPedidos, codigosPorPedido, completarCatalogo, mesmoTelefone,
   confirmarPedido, entregarPedido, cancelarPedido, desfazer, renovar, cardapioDoPedido, trocarPratos, oQueOClienteVe,
   criar, listar, cancelar, confirmar, entregar, abrir, enviar,
 };
