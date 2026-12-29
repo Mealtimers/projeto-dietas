@@ -35,7 +35,7 @@ module.exports = function authMiddleware(req, res, next) {
   if (local) {
     if (local.ativo === false)
       return res.status(401).json({ error: 'Usuário desativado. Fale com o administrador.' });
-    req.user = { userId: local.id, usuario: local.login, nome: local.nome, role: local.role };
+    req.user = { userId: local.id, usuario: local.login, nome: local.nome, role: local.role, painel: !decoded.userId };
     return next();
   }
 
@@ -46,7 +46,7 @@ module.exports = function authMiddleware(req, res, next) {
 
   // Passe do Painel Geral sem cadastro local.
   const admin = decoded.perfil === 'admin' || decoded.role === 'admin';
-  req.user = { userId: `sso:${login}`, usuario: login, nome: decoded.nome || login, role: admin ? 'admin' : 'operador', sso: true };
+  req.user = { userId: `sso:${login}`, usuario: login, nome: decoded.nome || login, role: admin ? 'admin' : 'operador', sso: true, painel: true };
   next();
 };
 

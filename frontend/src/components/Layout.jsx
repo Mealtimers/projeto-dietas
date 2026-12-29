@@ -1,6 +1,6 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Suspense, useState, useEffect } from 'react';
-import { clearSession, getUser } from '../auth';
+import { clearSession, getToken } from '../auth';
 import { solicitacoesApi } from '../services/api';
 import { usePerfil, esquecerPerfil } from '../perfil';
 import { Icone, esquecerIntros } from './ui';
@@ -29,6 +29,16 @@ export default function Layout() {
 
   const sair = () => { clearSession(); esquecerPerfil(); esquecerIntros(); navigate('/login', { replace: true }); };
 
+  // A janela é a mesma em todos os sistemas (public/minha-conta.js)
+  const minhaConta = () => {
+    setFolha(false);
+    window.MinhaConta?.abrir({
+      sistema: 'do Gerador de Pedidos', tema: 'claro', sair,
+      pedir: (url, metodo, corpo) => fetch(url, { method: metodo, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` }, body: corpo ? JSON.stringify(corpo) : undefined }).then((r) => r.json()),
+      equipe: gerenciaAcessos ? () => navigate('/acessos') : null,
+    });
+  };
+
   const itens = admin
     ? [['/', 'Pedidos', 'pedidos'], ['/cardapio-pronto', 'Cardápio pronto', 'dieta'], ['/clientes', 'Clientes', 'clientes'], ['/base-alimentar', 'Base Alimentar', 'base']]
     : [['/', 'Início', 'painel'], ['/clientes', 'Clientes', 'clientes'], ['/pedidos', 'Pedidos', 'pedidos'], ['/producao', 'Produção', 'fabrica']];
@@ -51,8 +61,7 @@ export default function Layout() {
           )}
         </nav>
         <div className="menu-pe">
-          <small>{getUser() || ''}</small>
-          <button className="menu-sair" onClick={sair}><Icone nome="sair" />Sair</button>
+          <button className="menu-sair" onClick={minhaConta}><Icone nome="conta" />Minha conta</button>
         </div>
       </aside>
 
@@ -68,7 +77,7 @@ export default function Layout() {
           <div className="folha" role="dialog" aria-label="Mais opções">
             {resto.map(([para, nome, icone]) => <NavLink key={para} to={para}><Icone nome={icone} />{nome}{conta(para)}</NavLink>)}
             {admin && ANTIGAS.map(([para, nome]) => <NavLink key={para} to={para} style={{ color: '#6f6f69' }}><Icone nome="seta" />{nome} (tela antiga)</NavLink>)}
-            <button onClick={sair}><Icone nome="sair" />Sair</button>
+            <button onClick={minhaConta}><Icone nome="conta" />Minha conta</button>
           </div>
         </div>
       )}

@@ -110,6 +110,7 @@ const recuperacaoLimiter = rateLimit({
 });
 app.use(['/api/auth/recover', '/api/auth/reset'], recuperacaoLimiter);
 app.use('/api/auth', authRoutes);
+app.get('/api/conta', require('./middlewares/auth'), authRoutes.conta); // Minha conta (public/minha-conta.js)
 app.use('/api/portal', portalRoutes);
 app.use('/api/link', require('./routes/linkPublico.routes')); // link do cliente (público, por código)
 

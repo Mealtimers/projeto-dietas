@@ -167,7 +167,6 @@
 .menu details a { padding-left: 41px; font-size: 13.5px; }
 .menu .conta { margin-left: auto; background: #bc2026; color: #fff; border-radius: 20px; font-size: 11px; padding: 1px 7px; font-weight: 700; }
 .menu-pe { margin-top: auto; padding-top: 14px; border-top: 1px solid #efefec; }
-.menu-pe small { display: block; padding: 0 10px 4px; color: #8a8a83; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .menu-sair { appearance: none; border: 0; background: none; width: 100%; font-family: inherit; }
 .menu :focus-visible, .barra :focus-visible { outline: 2px solid #bc2026; outline-offset: -2px; }
 .barra { display: none; }

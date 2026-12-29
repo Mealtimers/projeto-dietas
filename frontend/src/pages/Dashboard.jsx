@@ -119,7 +119,7 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginTop: '16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '16px', marginTop: '16px' }}>
           <div className="card">
             <div className="card-title">Acesso Rápido</div>
             <div className="btn-group" style={{ flexDirection: 'column', gap: '8px' }}>

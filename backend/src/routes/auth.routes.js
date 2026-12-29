@@ -89,7 +89,7 @@ router.post('/recover', async (req, res) => {
 router.post('/reset', (req, res) => {
   const { email, code, novaSenha } = req.body || {};
   if (!email || !code || !novaSenha) return res.status(400).json({ error: 'Email, código e nova senha obrigatórios.' });
-  if (novaSenha.length < 4) return res.status(400).json({ error: 'Senha deve ter pelo menos 4 caracteres.' });
+  if (String(novaSenha).length < 8) return res.status(400).json({ error: 'A senha deve ter pelo menos 8 caracteres.' });
 
   const hash = crypto.createHash('sha256').update(code).digest('hex');
   const entry = resetTokens.get(hash);
@@ -107,16 +107,28 @@ router.post('/reset', (req, res) => {
   res.json({ ok: true, message: 'Senha alterada com sucesso.' });
 });
 
+// A senha do administrador padrão vem do servidor (ADMIN_PASS) e volta a ela a cada
+// início: trocar por aqui parecia dar certo e se desfazia na publicação seguinte.
+const AVISO_PADRAO = 'Esta senha fica guardada no servidor e não se troca por aqui.';
+const errosDeSenha = new Map();
+
 // ── POST /api/auth/change-password — trocar senha (logado) ──────────
 router.post('/change-password', auth, (req, res) => {
   const { senhaAtual, novaSenha } = req.body || {};
   if (!senhaAtual || !novaSenha) return res.status(400).json({ error: 'Senha atual e nova senha obrigatórias.' });
-  if (novaSenha.length < 4) return res.status(400).json({ error: 'Nova senha deve ter pelo menos 4 caracteres.' });
+  if (req.user.painel) return res.status(403).json({ error: 'Você entrou pelo Painel. A senha se troca lá.' });
+  if (req.user.userId === 'admin-1') return res.status(403).json({ error: AVISO_PADRAO });
+  if (String(novaSenha).length < 8) return res.status(400).json({ error: 'A nova senha deve ter pelo menos 8 caracteres.' });
 
   const user = store.findById(req.user.userId);
   if (!user) return res.status(404).json({ error: 'Usuário não encontrado.' });
 
+  // Cinco senhas erradas em 10 minutos travam a troca (por pessoa)
+  const erros = (errosDeSenha.get(user.id) || []).filter((t) => Date.now() - t < 10 * 60 * 1000);
+  if (erros.length >= 5) return res.status(429).json({ error: 'Muitas tentativas. Tente de novo em 10 minutos.' });
+
   if (user.senhaHash !== store.hashPassword(senhaAtual)) {
+    errosDeSenha.set(user.id, [...erros, Date.now()]);
     return res.status(400).json({ error: 'Senha atual incorreta.' });
   }
 
@@ -227,3 +239,13 @@ router.delete('/usuarios/:id', auth, (req, res) => {
 
 module.exports = router;
 module.exports.gerenciaAcessos = gerenciaAcessos;
+
+// Minha conta: o que a janela mostra (o mesmo formato em todos os sistemas)
+module.exports.conta = (req, res) => {
+  const u = store.findById(req.user.userId), painel = !!req.user.painel, padrao = req.user.userId === 'admin-1';
+  res.json({
+    ok: true, nome: req.user.nome || req.user.usuario, usuario: req.user.usuario, email: (u && u.email) || '',
+    acesso: req.user.role === 'admin' ? 'Administrador' : 'Operação',
+    painel, senha: !painel && !padrao, senhaMin: 8, avisoSenha: padrao ? AVISO_PADRAO : '',
+  });
+};
